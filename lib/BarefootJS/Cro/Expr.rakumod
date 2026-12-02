@@ -91,6 +91,11 @@ method indexed(Str $id, *@rows) {
     return $items.list.kv.map(-> $index, $value { { index => $index, value => $value } }).Array;
 }
 
+method keys(Str $id, *@rows) {
+    my $items = self.eval($id, |@rows);
+    return (^$items.elems).Array;
+}
+
 method sortValues($items, $comparator, %scope = {}) {
     die 'Sort comparator must be an arrow' unless $comparator<kind> eq 'arrow' && $comparator<params>.elems == 2;
     my ($leftName, $rightName) = $comparator<params>.list;

@@ -228,6 +228,7 @@ export class CroTemplateAdapter extends BaseAdapter {
     let source: string
     try { source = this.ref(loop.array) }
     catch { source = `<${this.register(loop.array, loop.arrayParsed)}>` }
+    if (loop.iterationShape === 'keys') source = `<${this.register(loop.array, loop.arrayParsed).replace('.bf.eval(', '.bf.keys(')}>`
     if (loop.sortComparator) {
       const id = `s${Object.keys(this.manifest.sorts).length}`
       const array = loop.arrayParsed ?? parseExpression(loop.array)
