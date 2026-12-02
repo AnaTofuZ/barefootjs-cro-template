@@ -300,6 +300,40 @@ method evaluate($node, %scope = {}) {
             my @args = $node<args>.map({ self.evaluate($_, %scope) });
             given $node<method> {
                 when 'join' { return $object.list.map({ js-string($_) }).join(@args.elems ?? js-string(@args[0]) !! ',') }
+                when 'at' {
+                    my $index = @args.elems ?? @args[0].Int !! 0;
+                    $index += $object.elems if $index < 0;
+                    return 0 <= $index < $object.elems ?? $object[$index] !! Nil;
+                }
+                when 'slice' {
+                    my $start = @args.elems ?? @args[0].Int !! 0;
+                    my $end = @args.elems > 1 ?? @args[1].Int !! $object.elems;
+                    $start = ((($start < 0 ?? $object.elems + $start !! $start), 0).max, $object.elems).min;
+                    $end = ((($end < 0 ?? $object.elems + $end !! $end), 0).max, $object.elems).min;
+                    return $end > $start ?? $object.list[$start ..^ $end].Array !! [];
+                }
+                when 'concat' {
+                    my @values = $object.list;
+                    for @args -> $arg { $arg ~~ Positional ?? @values.append($arg.list) !! @values.push($arg) }
+                    return @values.Array;
+                }
+                when 'reverse' {
+                    my @reversed = $object.list.reverse;
+                    $object.splice(0, $object.elems, |@reversed) if $object ~~ Array;
+                    return $object ~~ Array ?? $object !! @reversed.Array;
+                }
+                when 'toReversed' { return $object.list.reverse.Array }
+                when 'indexOf' | 'lastIndexOf' | 'includes' {
+                    my @indices = ^$object.elems;
+                    @indices = @indices.reverse if $node<method> eq 'lastIndexOf';
+                    for @indices -> $index {
+                        next unless $object[$index] eqv (@args[0] // Nil);
+                        return True if $node<method> eq 'includes';
+                        return $index;
+                    }
+                    return False if $node<method> eq 'includes';
+                    return -1;
+                }
                 default { die "Unsupported array method {$node<method>}" }
             }
         }

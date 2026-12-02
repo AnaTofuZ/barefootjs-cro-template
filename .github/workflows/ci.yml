@@ -60,6 +60,10 @@ jobs:
           array-flatmap-self array-flatmap-nested-map array-map-value-field
           array-map-value-template array-find array-some array-every
           array-findIndex array-findLast array-findLastIndex array-flatmap-thisarg
+          array-join array-join-default array-at array-at-default
+          array-slice array-slice-copy array-indexOf array-lastIndexOf array-includes
+          array-reverse array-toReversed array-concat array-concat-copy
+          array-entries array-values
       - run: bunx playwright install --with-deps chromium
       - run: docker run -d --name barefootjs-cro-test -p 3100:3000 -v "$PWD:/app" barefootjs-cro raku examples/server.raku
       - run: curl --retry 15 --retry-delay 1 --retry-all-errors -fsS http://127.0.0.1:3100/ > /dev/null || { docker logs barefootjs-cro-test; exit 1; }
