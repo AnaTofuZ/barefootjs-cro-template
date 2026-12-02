@@ -100,6 +100,8 @@ export class CroTemplateAdapter extends BaseAdapter {
 
   renderExpression(expr: IRExpression): string {
     if (expr.clientOnly || expr.expr === 'null' || expr.expr === 'undefined') return ''
+    if (/^'[^'\\]*'$/.test(expr.expr)) return html(expr.expr.slice(1, -1))
+    if (/^"(?:[^"\\]|\\.)*"$/.test(expr.expr)) return html(JSON.parse(expr.expr))
     const value = this.ref(expr.expr)
     return expr.reactive && expr.slotId ? `<!--bf:${expr.slotId}-->${value}<!--/-->` : value
   }

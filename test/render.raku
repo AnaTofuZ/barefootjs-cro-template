@@ -13,4 +13,7 @@ like render-barefoot('examples/generated/Counter.crotmp', {}, %manifest), / '<!-
 like render-barefoot('examples/generated/Counter.crotmp', { initial => '<script>' }, %manifest), / '<!--bf:s0-->&lt;script&gt;<!--/-->' /, 'Cro escapes prop text';
 spurt '/tmp/barefoot-list.crotmp', '<@.items : $item><li data-key="<$item>"><$item></li></@>';
 is render-template('/tmp/barefoot-list.crotmp', { items => ['one', 'two'] }), '<li data-key="one">one</li><li data-key="two">two</li>', 'Cro iteration syntax renders rows';
+spurt '/tmp/barefoot-choice.crotmp', '<?.ready>yes</?><!>no</!>';
+is render-template('/tmp/barefoot-choice.crotmp', { ready => True }), 'yes', 'Cro true branch renders';
+is render-template('/tmp/barefoot-choice.crotmp', { ready => False }), 'no', 'Cro false branch renders';
 done-testing;

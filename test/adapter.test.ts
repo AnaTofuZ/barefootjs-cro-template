@@ -30,3 +30,10 @@ test('prop array maps to Cro iteration', () => {
   expect(result.errors).toEqual([])
   expect(result.files.find(f => f.type === 'markedTemplate')!.content).toContain('<@.items : $item><li data-key="<$item>"><$item></li></@>')
 })
+
+test('conditional branches use Cro conditions', () => {
+  const source = `export function Choice({ ready }: { ready: boolean }) { return <p>{ready ? 'yes' : 'no'}</p> }`
+  const result = compileJSX(source, 'Choice.tsx', { adapter: new CroTemplateAdapter() })
+  expect(result.errors).toEqual([])
+  expect(result.files.find(f => f.type === 'markedTemplate')!.content).toContain('<?.ready>yes</?><!>no</!>')
+})
