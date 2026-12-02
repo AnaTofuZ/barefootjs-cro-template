@@ -44,6 +44,16 @@ is $evaluator.evaluate({ kind => 'template-literal', parts => [
     { type => 'string', value => 'Hello ' },
     { type => 'expression', expr => { kind => 'identifier', name => 'n' } },
 ] }), 'Hello 3', 'Raku evaluates template literal';
+my $indexed-arrow = { kind => 'arrow', params => ['item', 'index'], body => { kind => 'identifier', name => 'index' } };
+my $items-ast = { kind => 'array-literal', elements => [{ kind => 'literal', value => 'a' }, { kind => 'literal', value => 'b' }] };
+is-deeply $evaluator.evaluate({ kind => 'call', callee => { kind => 'member', object => $items-ast, property => 'map' }, args => [$indexed-arrow] }), [0, 1], 'array callback receives its index';
+my $empty-ast = { kind => 'array-literal', elements => [] };
+for 'some', 'every' -> $method {
+    is $evaluator.evaluate({ kind => 'call', callee => { kind => 'member', object => $empty-ast, property => $method }, args => [$indexed-arrow] }), $method eq 'every', "empty array $method result";
+}
+for 'findIndex', 'findLastIndex' -> $method {
+    is $evaluator.evaluate({ kind => 'call', callee => { kind => 'member', object => $empty-ast, property => $method }, args => [$indexed-arrow] }), -1, "empty array $method returns -1";
+}
 my %list = from-json 'examples/generated/List.json'.IO.slurp;
 like render-barefoot('examples/generated/List.crotmp', from-json('{"items":[{"id":"a","price":5}]}'), %list), / '<li data-key="a"><!--bf:s0-->10<!--/--></li>' /, 'row expression reads scoped data';
 my %nested = from-json 'examples/generated/Nested.json'.IO.slurp;

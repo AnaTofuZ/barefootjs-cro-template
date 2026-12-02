@@ -103,6 +103,13 @@ method sortValues($items, $comparator, %scope = {}) {
     }).Array;
 }
 
+method invokeArrow($arrow, @args, %scope = {}) {
+    die 'Expected an arrow expression' unless $arrow<kind> eq 'arrow';
+    my %callScope = %scope;
+    for $arrow<params>.list.kv -> $index, $name { %callScope{$name} = @args[$index] }
+    self.evaluate($arrow<body>, %callScope);
+}
+
 method sorted(Str $id, *@rows) {
     my $spec = %!sorts{$id} // die "Missing sort $id";
     my %scope;
@@ -298,6 +305,33 @@ method evaluate($node, %scope = {}) {
         }
         when 'call' {
             my $callee = $node<callee>;
+            if $callee<kind> eq 'member' && $callee<property> eq any(<filter map flatMap find findIndex findLast findLastIndex some every>) && $node<args>.elems >= 1 && $node<args>.elems <= 2 && $node<args>[0]<kind> eq 'arrow' {
+                my $items = self.evaluate($callee<object>, %scope);
+                my $arrow = $node<args>[0];
+                my @result;
+                my @indices = ^$items.elems;
+                @indices = @indices.reverse if $callee<property> eq 'findLast' || $callee<property> eq 'findLastIndex';
+                for @indices -> $index {
+                    my $item = $items[$index];
+                    my $value = self.invokeArrow($arrow, [$item, $index, $items], %scope);
+                    given $callee<property> {
+                        when 'filter' { @result.push($item) if js-truthy($value) }
+                        when 'map' { @result.push($value) }
+                        when 'flatMap' { $value ~~ Positional ?? @result.append($value.list) !! @result.push($value) }
+                        when 'find' { return $item if js-truthy($value) }
+                        when 'findLast' { return $item if js-truthy($value) }
+                        when 'findIndex' | 'findLastIndex' { return $index if js-truthy($value) }
+                        when 'some' { return True if js-truthy($value) }
+                        when 'every' { return False unless js-truthy($value) }
+                    }
+                }
+                return False if $callee<property> eq 'some';
+                return True if $callee<property> eq 'every';
+                return Nil if $callee<property> eq 'find';
+                return Nil if $callee<property> eq 'findLast';
+                return -1 if $callee<property> eq 'findIndex' || $callee<property> eq 'findLastIndex';
+                return @result.Array;
+            }
             if $callee<kind> eq 'member' && ($callee<property> eq 'sort' || $callee<property> eq 'toSorted') && $node<args>.elems == 1 {
                 return self.sortValues(self.evaluate($callee<object>, %scope), $node<args>[0], %scope);
             }
@@ -306,8 +340,9 @@ method evaluate($node, %scope = {}) {
                 my $right = self.evaluate($node<args>[0], %scope);
                 return (js-string($left) cmp js-string($right)).Int;
             }
-            if $callee<kind> eq 'arrow' && $callee<params>.elems == 0 && $node<args>.elems == 0 {
-                return self.evaluate($callee<body>, %scope);
+            if $callee<kind> eq 'arrow' {
+                my @args = $node<args>.map({ self.evaluate($_, %scope) });
+                return self.invokeArrow($callee, @args, %scope);
             }
             if $callee<kind> eq 'identifier' && $node<args>.elems == 0 {
                 return %scope{$callee<name>} if %scope{$callee<name>}:exists;
