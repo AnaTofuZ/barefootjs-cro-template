@@ -24,7 +24,72 @@ jobs:
         working-directory: /tmp/barefootjs-reference
       - run: bun run --filter @barefootjs/client build
         working-directory: /tmp/barefootjs-reference
-      - run: bun scripts/compare-upstream.ts /tmp/barefootjs-reference counter reactive-props form toggle nested-elements nested-ternary map-basic map-with-index filter-predicate-props-member child-prop-from-props-object component-with-jsx-children
+      - run: >-
+          bun scripts/compare-upstream.ts /tmp/barefootjs-reference
+          counter reactive-props form toggle nested-elements nested-ternary map-basic map-with-index
+          filter-predicate-props-member child-prop-from-props-object component-with-jsx-children
+          loop-row-child-children-attrs loop-row-child-children-fn-scope-array
+          loop-row-child-children-nested-shapes children-nullish-fallback
+          children-chained-nullish-fallback-escaped children-forwarded-into-child-prop-plain
+          children-forwarded-into-child-prop-seed component-spread-props-then-explicit
+          component-spread-explicit-then-props component-spread-props-in-loop-row component-spread-rest
+          spread-open-bag-literal-case-alias spread-closed-rest-repeated
+          child-undeclared-prop-whole-props-spread props-object-body-rest-spread
+          component-rest-spread-in-loop-row component-prop-undefined-literal-spread
+          component-spread-forwarded-absent jsx-spread-reactive
+          open-body-rest-spread-child-omits-keys rest-spread-explicit-before-closed-rest
+          loop-param-named-props-spread-child spread-open-bag-hono-renamed-keys
+          spread-open-bag-attr-names spread-closed-rest-literal-case-alias
+          spread-closed-rest-boolean-case-keys
+          raw-text-host-style-script raw-text-split-boundary raw-text-style-script-escape
+          raw-text-style-script-static raw-text-host-textarea-leading-newline
+          raw-text-backslash-escape raw-text-backslash-escape-static
+          raw-text-brace-delimiter-script raw-text-brace-delimiter-style
+          raw-text-split-boundary-static raw-text-split-boundary-reactive
+          raw-text-host-dynamic raw-text-host-reactive raw-text-host-annotation-xml
+          raw-text-host-svg-style raw-text-foreign-content raw-text-foreign-content-reactive
+          textarea-row-breakout textarea-row-breakout-composite textarea-value-ssr
+          raw-text-brace-delimiter-script-type raw-text-brace-delimiter-script-type-expression
+          raw-text-brace-delimiter-script-type-non-ascii raw-text-host-annotation-xml-encodings
+          raw-text-host-annotation-xml-svg raw-text-backslash-reactive
+          sort-simple filter-sort-chain filter-predicate-modulo array-sort-field-asc
+          array-sort-field-desc array-sort-primitive array-sort-locale array-sort-multikey
+          array-sort-ternary sort-opaque-comparator sort-opaque-comparator-client
+          array-sort-self array-sort-fnref
+          array-flatmap-nested-filter-join array-flatmap-field array-flatmap-tuple
+          array-flatmap-self array-flatmap-nested-map array-map-value-field
+          array-map-value-template array-find array-some array-every
+          array-findIndex array-findLast array-findLastIndex array-flatmap-thisarg
+          array-join array-join-default array-at array-at-default
+          array-slice array-slice-copy array-indexOf array-lastIndexOf array-includes
+          array-reverse array-toReversed array-concat array-concat-copy
+          array-entries array-values array-keys
+          loop-preamble-attr-value loop-preamble-chained-filter
+          loop-preamble-conditional-reactive loop-preamble-local-shadow
+          component-row-loop-preamble-handler map-preamble-branch-body
+          loop-preamble-template-literal nested-loop-preamble-shadows-row-binding
+          loop-destructure-markup-key destructure-nested-object-in-map
+          rest-destructure-object-spread-in-map rest-destructure-nested-in-map
+          loop-element-row-child-children-destructured-row
+          nested-destructured-rows-read-outer-list destructure-length-in-map
+          number-preamble-alias
+          flatmap-expression-body
+          string-toUpperCase string-toLowerCase string-trim string-trim-sided
+          string-slice string-split string-split-limit string-replace string-replaceall
+          string-repeat string-padStart string-padEnd string-includes
+          string-startsWith string-startsWith-position string-endsWith string-endsWith-position
+          context-provider context-provider-nullish-object-fallback
+          array-flat array-flat-depth array-flat-infinity array-flat-dynamic-depth
+          reduce-sum-self reduce-sum-field reduce-product reduce-concat reduce-right-concat
+          object-entries-map object-entries-typed-object-signal
+          conditional-return-link conditional-return-button conditional-return-null
+          signal-early-return record-const-index-early-return
+          jsx-element-prop jsx-element-prop-no-children jsx-element-prop-explicit-children
+          jsx-element-prop-renamed-destructure jsx-element-prop-rest-bag-static
+          jsx-element-prop-rest-bag-dynamic jsx-element-prop-fragment-conditional
+          children-passthrough-no-children children-passthrough-renamed
+          jsx-prop-loop-row-spread-required jsx-prop-loop-row-element-spread-optional
+          jsx-prop-loop-row-component-spread-optional
       - run: bunx playwright install --with-deps chromium
       - run: docker run -d --name barefootjs-cro-test -p 3100:3000 -v "$PWD:/app" barefootjs-cro raku examples/server.raku
       - run: curl --retry 15 --retry-delay 1 --retry-all-errors -fsS http://127.0.0.1:3100/ > /dev/null || { docker logs barefootjs-cro-test; exit 1; }

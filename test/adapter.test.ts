@@ -13,9 +13,9 @@ test('counter emits Cro markup and matching hydration markers', () => {
   expect(result.errors).toEqual([])
   const template = result.files.find(f => f.type === 'markedTemplate')!.content
   expect(template).toContain('bf-s="<.bfScope>" <&HTML-AND-JAVASCRIPT(.bf.rootAttrs)>')
-  expect(template).toContain('<!--bf:s0--><.count><!--/-->')
+  expect(template).toContain("<!--bf:s0--><&HTML-AND-JAVASCRIPT(.bf.text('e0'))><!--/-->")
   expect(template).toContain('<script type="module" src="/Counter.client.js"></script>')
-  expect(adapter.manifest).toEqual({ component: 'Counter', propsObjectName: null, propAliases: {}, defaults: [{ name: 'initial', value: 0 }], locals: [], signals: [{ name: 'count', from: 'initial' }], memos: [], expressions: {}, children: {} })
+  expect(adapter.manifest).toEqual({ component: 'Counter', propsObjectName: null, propAliases: {}, restProps: [], defaults: [{ name: 'initial', value: 0 }], locals: [], signals: [{ name: 'count', from: 'initial' }], memos: [], contextDefaults: {}, expressions: { e0: { ast: { kind: 'call', callee: { kind: 'identifier', name: 'count' }, args: [] }, rows: [] } }, attributes: {}, rawTexts: {}, sorts: {}, preambles: {}, providers: {}, children: {} })
 })
 
 test('arithmetic expressions are evaluated in Raku', () => {
@@ -23,7 +23,7 @@ test('arithmetic expressions are evaluated in Raku', () => {
   const source = `export function Display({ n }: { n: number }) { return <p>{n + 1}</p> }`
   const result = compileJSX(source, 'Display.tsx', { adapter })
   expect(result.errors).toEqual([])
-  expect(result.files.find(f => f.type === 'markedTemplate')!.content).toContain("<.bf.eval('e0')>")
+  expect(result.files.find(f => f.type === 'markedTemplate')!.content).toContain("<&HTML-AND-JAVASCRIPT(.bf.text('e0'))>")
   expect(adapter.manifest.expressions.e0.ast.kind).toBe('binary')
 })
 
@@ -32,7 +32,7 @@ test('prop array maps to Cro iteration', () => {
   const source = `export function List({ items }: { items: string[] }) { return <ul>{items.map(item => <li key={item}>{item}</li>)}</ul> }`
   const result = compileJSX(source, 'List.tsx', { adapter })
   expect(result.errors).toEqual([])
-  expect(result.files.find(f => f.type === 'markedTemplate')!.content).toContain('<@.items : $item><li data-key="<$item>"><!--bf:s0--><$item><!--/--></li></@>')
+  expect(result.files.find(f => f.type === 'markedTemplate')!.content).toContain('<@.items : $item><li data-key="<&HTML-AND-JAVASCRIPT(.bf.keyAttr(\'e0\', $item))>"><!--bf:s0--><&HTML-AND-JAVASCRIPT(.bf.text(\'e1\', $item))><!--/--></li></@>')
 })
 
 test('conditional branches use Cro conditions', () => {
@@ -47,6 +47,19 @@ test('template attributes retain static and escaped dynamic parts', () => {
   const source = 'export function Label({ name }: { name: string }) { return <p title={`Hello ${name}`}>{name}</p> }'
   const result = compileJSX(source, 'Label.tsx', { adapter })
   expect(result.errors).toEqual([])
-  expect(result.files.find(f => f.type === 'markedTemplate')!.content).toContain('title="<.bf.string(\'e0\')>"')
+  expect(result.files.find(f => f.type === 'markedTemplate')!.content).toContain('title="<&HTML-AND-JAVASCRIPT(.bf.attr(\'e0\'))>"')
   expect(adapter.manifest.expressions.e0.ast.kind).toBe('template-literal')
+})
+
+test('nested JSX children have distinct component ids and escape source text', () => {
+  const adapter = new CroTemplateAdapter()
+  const source = `function Leaf() { return <b>A &amp; B</b> }
+    function Box(props: { children?: unknown }) { return <div>{props.children}</div> }
+    export function Host() { return <Box><Leaf /></Box> }`
+  const result = compileJSX(source, 'Host.tsx', { adapter })
+  expect(result.errors).toEqual([])
+  expect(adapter.manifests.Host.children.c0.name).toBe('Box')
+  expect(adapter.manifests.Host.children.c1.name).toBe('Leaf')
+  expect(adapter.manifests.Host.children.c0.children).toContain(".bf.child('c1')")
+  expect(result.files.find(f => f.componentName === 'Leaf')?.content).toContain('A &amp; B')
 })

@@ -28,7 +28,7 @@ for (const fixture of jsxFixtures.filter((f: { id: string }) => requested.has(f.
       if (errors.length) throw new Error(errors.map((e: { message: string }) => e.message).join('; '))
       for (const file of result.files.filter(f => f.type === 'markedTemplate')) {
         writeFileSync(join(directory, `${file.componentName}.crotmp`), file.content)
-        if (filename === 'component.tsx') component ??= file.componentName
+        if (filename === 'component.tsx' && !fixture.componentName) component = file.componentName
       }
     }
     if (!component) throw new Error('no component')
@@ -40,8 +40,8 @@ for (const fixture of jsxFixtures.filter((f: { id: string }) => requested.has(f.
     {
       let actual = normalize(html)
       const expected = normalize(await renderHonoComponent({ source: fixture.source, adapter: new HonoAdapter(), props: fixture.props, components: fixture.components, componentName: fixture.componentName }))
-      const dynamicScope = expected.match(/bf-s="([A-Za-z]+)_\*"/)
-      if (dynamicScope) actual = actual.replace(/bf-s="test((?:_s\d+)*)"/g, `bf-s="${dynamicScope[1]}_*$1"`)
+      const firstScope = expected.match(/bf-s="([^"]+)"/)?.[1]
+      if (firstScope?.endsWith('_*')) actual = actual.replace(/bf-s="test((?:_s\d+)*)"/g, `bf-s="${firstScope}$1"`)
       if (actual !== expected) throw new Error(`HTML differs\nactual: ${actual}\nexpected: ${expected}`)
     }
     console.log(`PASS ${fixture.id}`)
