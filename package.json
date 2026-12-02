@@ -1,0 +1,20 @@
+{
+  "name": "barefootjs-cro-template",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:example": "bun examples/build.ts",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@barefootjs/jsx": "0.41.4",
+    "@barefootjs/client": "0.41.4",
+    "typescript": "^5.9.3"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "@types/node": "^22.20.7"
+  }
+}

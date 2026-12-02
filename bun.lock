@@ -1,0 +1,35 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "barefootjs-cro-template",
+      "dependencies": {
+        "@barefootjs/client": "0.41.4",
+        "@barefootjs/jsx": "0.41.4",
+        "typescript": "^5.9.3",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.4.5",
+        "@types/node": "^22.20.7",
+      },
+    },
+  },
+  "packages": {
+    "@barefootjs/client": ["@barefootjs/client@0.41.4", "", { "dependencies": { "@barefootjs/shared": "0.41.4" }, "peerDependencies": { "@barefootjs/jsx": ">=0.2.0" }, "optionalPeers": ["@barefootjs/jsx"] }, "sha512-XOiU6cjst1ffDsvRxppRwqO0o6WSMLo1s+UK3JFFdj4phkrMlTmyhpDUFvwlKUJ8reu3qkDltu7OPMoj8I92TA=="],
+
+    "@barefootjs/jsx": ["@barefootjs/jsx@0.41.4", "", { "dependencies": { "@barefootjs/shared": "0.41.4" }, "peerDependencies": { "@barefootjs/client": ">=0.2.0", "typescript": "^5.0.0" } }, "sha512-CNWaKWYyvIBkxXN1nnrw1B6336yirYm/wjR3hK/bYtTGG4FRIMsODSki43qEuUmve3fZWCR8H8mrOdogVnRtbA=="],
+
+    "@barefootjs/shared": ["@barefootjs/shared@0.41.4", "", {}, "sha512-n8GumnXjW+RnicG7SvZ6kgijgf+epXHu58jCi3FEU3tdEhBKgzKZmMxOOwHp/pQnbXlzf03gVXQei6Jl+5bDfg=="],
+
+    "@types/bun": ["@types/bun@1.4.5", "", { "dependencies": { "bun-types": "1.4.5" } }, "sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q=="],
+
+    "@types/node": ["@types/node@22.20.7", "", { "dependencies": { "undici-types": "~6.21.0" } }, "sha512-F/Mcc4pD3YwXQCG50hb8BjB5RmrOere6hge7n2XHf0V8tpkZOVEjwYv9Ql7n0MpMn8Bv7+q12P9w6UHsBm0Sfw=="],
+
+    "bun-types": ["bun-types@1.4.5", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg=="],
+
+    "typescript": ["typescript@5.9.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw=="],
+
+    "undici-types": ["undici-types@6.21.0", "", {}, "sha512-iwDZqg0QAGrg9Rav5H4n0M64c3mkR59cJ6wQp+7C4nI0gsmExaedaYLNO44eT4AtBBwjbTiGPMlt2Md0T9H9JQ=="],
+  }
+}
