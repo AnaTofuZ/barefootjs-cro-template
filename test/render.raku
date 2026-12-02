@@ -71,6 +71,15 @@ is @preamble-rows[0]<locals><text>, 'ok!', 'preamble declarations read earlier l
 my $string-evaluator = BarefootJS::Cro::Expr.new(data => { value => 'a,b,c' });
 is-deeply $string-evaluator.evaluate(from-json('{"kind":"array-method","method":"split","object":{"kind":"identifier","name":"value"},"args":[{"kind":"literal","value":","},{"kind":"literal","value":2}]}')), ['a', 'b'], 'string split honors its limit';
 is $string-evaluator.evaluate(from-json('{"kind":"array-method","method":"startsWith","object":{"kind":"identifier","name":"value"},"args":[{"kind":"literal","value":"b"},{"kind":"literal","value":2}]}')), True, 'startsWith honors its position';
+my $context-evaluator = BarefootJS::Cro::Expr.new(
+    data => {},
+    contextDefaults => from-json('{"Theme":{"kind":"literal","value":"light"}}'),
+    expressions => from-json('{"e0":{"rows":[],"ast":{"kind":"call","callee":{"kind":"identifier","name":"useContext"},"args":[{"kind":"identifier","name":"Theme"}]}}}'),
+    providers => from-json(q|{"v0":{"contextName":"Theme","value":{"kind":"literal","value":"dark"},"rows":[],"children":"<.bf.eval('e0')><&HTML-AND-JAVASCRIPT(.bf.provider('v1'))><.bf.eval('e0')>"},"v1":{"contextName":"Theme","value":{"kind":"literal","value":"blue"},"rows":[],"children":"<.bf.eval('e0')>"}}|),
+);
+is $context-evaluator.eval('e0'), 'light', 'context default is available outside providers';
+is $context-evaluator.provider('v0'), 'darkbluedark', 'nested provider restores its parent value';
+is $context-evaluator.eval('e0'), 'light', 'provider restores the default after rendering';
 my %list = from-json 'examples/generated/List.json'.IO.slurp;
 like render-barefoot('examples/generated/List.crotmp', from-json('{"items":[{"id":"a","price":5}]}'), %list), / '<li data-key="a"><!--bf:s0-->10<!--/--></li>' /, 'row expression reads scoped data';
 my %nested = from-json 'examples/generated/Nested.json'.IO.slurp;

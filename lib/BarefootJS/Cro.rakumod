@@ -4,17 +4,17 @@ use Cro::WebApp::Template;
 use JSON::Fast;
 use BarefootJS::Cro::Expr;
 
-sub render-barefoot(Str:D $template, %props, %manifest, :%registry = {}, :$parentScope, :$mountSlot, :$instanceId, :$isChild = False, :$deriveScope = True, :$childrenHtml --> Str) is export {
+sub render-barefoot(Str:D $template, %props, %manifest, :%registry = {}, :%contexts = {}, :$parentScope, :$mountSlot, :$instanceId, :$isChild = False, :$deriveScope = True, :$childrenHtml --> Str) is export {
     my $scope = $isChild && $deriveScope && $parentScope.defined && $mountSlot.defined
         ?? $parentScope ~ '_' ~ $mountSlot
         !! ($instanceId // %manifest<component> ~ '_' ~ (1..12).map({ ('a'..'z', 0..9).flat.pick }).join);
     my &renderChild = -> $spec, $childProps, $parent, $childrenHtml {
         my $entry = %registry{$spec<name>} // die "Missing child component {$spec<name>}";
-        render-barefoot($entry<template>, $childProps, $entry<manifest>, :%registry,
+        render-barefoot($entry<template>, $childProps, $entry<manifest>, :%registry, contexts => $parent.contextValues,
             :parentScope($parent.scope), :mountSlot($spec<slotId>), :isChild(True), deriveScope => $spec<deriveScope>, :$childrenHtml);
     };
     my $model = BarefootJS::Cro::Expr.new(
-        data => %props, expressions => (%manifest<expressions> // {}), attributes => (%manifest<attributes> // {}), rawTexts => (%manifest<rawTexts> // {}), sorts => (%manifest<sorts> // {}), preambles => (%manifest<preambles> // {}),
+        data => %props, expressions => (%manifest<expressions> // {}), attributes => (%manifest<attributes> // {}), rawTexts => (%manifest<rawTexts> // {}), sorts => (%manifest<sorts> // {}), preambles => (%manifest<preambles> // {}), providers => (%manifest<providers> // {}), contexts => %contexts, contextDefaults => (%manifest<contextDefaults> // {}),
         children => (%manifest<children> // {}), childRenderer => &renderChild,
         :$scope, :$parentScope, :$mountSlot, :$isChild, :$childrenHtml, propsJson => to-json(%props));
     if %manifest<propsObjectName> {

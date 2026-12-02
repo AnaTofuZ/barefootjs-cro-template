@@ -8,6 +8,9 @@ has %.attributes;
 has %.rawTexts;
 has %.sorts;
 has %.preambles;
+has %.providers;
+has %.contexts;
+has %.contextDefaults;
 has %.children;
 has &.childRenderer;
 has $.scope;
@@ -18,6 +21,7 @@ has $.propsJson;
 has $.childrenHtml;
 
 method values { %!data }
+method contextValues { %!contexts }
 method set(Str $name, $value) { %!data{$name} = $value }
 method childrenHtml {
     return $!childrenHtml if $!childrenHtml.defined;
@@ -61,6 +65,23 @@ method child(Str $id, *@rows) {
         %props<children> = $childrenHtml;
     }
     &!childRenderer($spec, %props, self, $childrenHtml);
+}
+
+method provider(Str $id, *@rows) {
+    my $spec = %!providers{$id} // die "Missing provider $id";
+    my %scope;
+    for $spec<rows>.list.kv -> $index, $name { %scope{$name} = @rows[$index] }
+    my $name = $spec<contextName>;
+    my $had = %!contexts{$name}:exists;
+    my $old = %!contexts{$name};
+    %!contexts{$name} = self.evaluate($spec<value>, %scope);
+    LEAVE { $had ?? (%!contexts{$name} = $old) !! (%!contexts{$name}:delete) }
+    my %context = %!data;
+    %context<bf> = self;
+    %context<bfScope> = $!scope;
+    for %scope.kv -> $key, $value { %context{$key} = $value }
+    my $html = parse-template($spec<children>).render(%context);
+    $html;
 }
 
 method eval(Str $id, *@rows) {
@@ -444,6 +465,12 @@ method evaluate($node, %scope = {}) {
         }
         when 'call' {
             my $callee = $node<callee>;
+            if $callee<kind> eq 'identifier' && $callee<name> eq 'useContext' && $node<args>.elems == 1 && $node<args>[0]<kind> eq 'identifier' {
+                my $name = $node<args>[0]<name>;
+                return %!contexts{$name} if %!contexts{$name}:exists;
+                return self.evaluate(%!contextDefaults{$name}, %scope) if %!contextDefaults{$name}:exists;
+                die "Missing context $name";
+            }
             if $callee<kind> eq 'member' && $callee<property> eq any(<filter map flatMap find findIndex findLast findLastIndex some every>) && $node<args>.elems >= 1 && $node<args>.elems <= 2 && $node<args>[0]<kind> eq 'arrow' {
                 my $items = self.evaluate($callee<object>, %scope);
                 my $arrow = $node<args>[0];

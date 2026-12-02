@@ -15,7 +15,7 @@ test('counter emits Cro markup and matching hydration markers', () => {
   expect(template).toContain('bf-s="<.bfScope>" <&HTML-AND-JAVASCRIPT(.bf.rootAttrs)>')
   expect(template).toContain("<!--bf:s0--><&HTML-AND-JAVASCRIPT(.bf.text('e0'))><!--/-->")
   expect(template).toContain('<script type="module" src="/Counter.client.js"></script>')
-  expect(adapter.manifest).toEqual({ component: 'Counter', propsObjectName: null, propAliases: {}, restProps: [], defaults: [{ name: 'initial', value: 0 }], locals: [], signals: [{ name: 'count', from: 'initial' }], memos: [], expressions: { e0: { ast: { kind: 'call', callee: { kind: 'identifier', name: 'count' }, args: [] }, rows: [] } }, attributes: {}, rawTexts: {}, sorts: {}, preambles: {}, children: {} })
+  expect(adapter.manifest).toEqual({ component: 'Counter', propsObjectName: null, propAliases: {}, restProps: [], defaults: [{ name: 'initial', value: 0 }], locals: [], signals: [{ name: 'count', from: 'initial' }], memos: [], contextDefaults: {}, expressions: { e0: { ast: { kind: 'call', callee: { kind: 'identifier', name: 'count' }, args: [] }, rows: [] } }, attributes: {}, rawTexts: {}, sorts: {}, preambles: {}, providers: {}, children: {} })
 })
 
 test('arithmetic expressions are evaluated in Raku', () => {

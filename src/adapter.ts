@@ -3,13 +3,14 @@ import { toHTMLAttrName, toSpreadAttrName } from '@barefootjs/shared'
 import type {
   AdapterGenerateOptions, AdapterOutput, ComponentIR, IRNode, IRElement,
   IRExpression, IRConditional, IRLoop, IRComponent, IRTemplatePart, ParsedExpr, AttrValue,
+  IRProvider,
 } from '@barefootjs/jsx'
 
 type Seed = { name: string; from?: string; value?: string | number | boolean | null; expr?: ParsedExpr }
 type Child = { name: string; slotId: string | null; props: Seed[]; rows: string[]; deriveScope: boolean; children?: string }
 type RawText = { tag: 'style' | 'script'; rows: string[]; parts: ({ text: string } | { ast: ParsedExpr })[] }
 type Preamble = { array: ParsedExpr; rows: string[]; param: string; index: string | null; bindings: NonNullable<IRLoop['paramBindings']>; declarations: { name: string; valueParsed: ParsedExpr }[]; filter?: { param: string; predicate: ParsedExpr }; sort?: ParsedExpr; chainOrder?: string; iterationShape?: string }
-export type CroManifest = { component: string; propsObjectName: string | null; propAliases: Record<string, string>; restProps: { name: string; exclude: string[] }[]; defaults: Seed[]; locals: Seed[]; signals: Seed[]; memos: Seed[]; expressions: Record<string, { ast: ParsedExpr; rows: string[] }>; attributes: Record<string, { rows: string[]; entries: { name: string; value: AttrValue; skipUndefined?: boolean }[] }>; rawTexts: Record<string, RawText>; sorts: Record<string, { array: ParsedExpr; comparator: ParsedExpr; rows: string[] }>; preambles: Record<string, Preamble>; children: Record<string, Child> }
+export type CroManifest = { component: string; propsObjectName: string | null; propAliases: Record<string, string>; restProps: { name: string; exclude: string[] }[]; defaults: Seed[]; locals: Seed[]; signals: Seed[]; memos: Seed[]; contextDefaults: Record<string, ParsedExpr>; expressions: Record<string, { ast: ParsedExpr; rows: string[] }>; attributes: Record<string, { rows: string[]; entries: { name: string; value: AttrValue; skipUndefined?: boolean }[] }>; rawTexts: Record<string, RawText>; sorts: Record<string, { array: ParsedExpr; comparator: ParsedExpr; rows: string[] }>; preambles: Record<string, Preamble>; providers: Record<string, { contextName: string; value: ParsedExpr; rows: string[]; children: string }>; children: Record<string, Child> }
 
 const html = (s: string) => s.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'])
@@ -19,7 +20,7 @@ export class CroTemplateAdapter extends BaseAdapter {
   name = 'cro-template'
   extension = '.crotmp'
   templatesPerComponent = true
-  manifest: CroManifest = { component: '', propsObjectName: null, propAliases: {}, restProps: [], defaults: [], locals: [], signals: [], memos: [], expressions: {}, attributes: {}, rawTexts: {}, sorts: {}, preambles: {}, children: {} }
+  manifest: CroManifest = { component: '', propsObjectName: null, propAliases: {}, restProps: [], defaults: [], locals: [], signals: [], memos: [], contextDefaults: {}, expressions: {}, attributes: {}, rawTexts: {}, sorts: {}, preambles: {}, providers: {}, children: {} }
   manifests: Record<string, CroManifest> = {}
   private props = new Set<string>()
   private propsObjectName: string | null = null
@@ -40,20 +41,27 @@ export class CroTemplateAdapter extends BaseAdapter {
     this.reactiveLoopDepth = 0
     this.rcdataDepth = 0
     if (ir.metadata.memos.some(m => !m.bodyExpr)) throw new Error('Cro adapter: memo without an expression body is not supported yet')
+    const contextDefaults: Record<string, ParsedExpr> = {}
+    for (const constant of ir.metadata.localConstants.filter(c => c.systemConstructKind === 'createContext')) {
+      if (constant.parsed?.kind !== 'call' || constant.parsed.args.length !== 1) throw new Error(`Cro adapter: unsupported context default ${constant.name}`)
+      contextDefaults[constant.name] = constant.parsed.args[0]
+    }
     this.manifest = {
       component: ir.metadata.componentName,
       propsObjectName: ir.metadata.propsObjectName,
       propAliases: Object.fromEntries(ir.metadata.propsParams.filter(p => p.sourceName && p.sourceName !== p.name).map(p => [p.name, p.sourceName!])),
       restProps: ir.metadata.restPropsName ? [{ name: ir.metadata.restPropsName, exclude: ir.metadata.restPropsOmittedKeys ?? ir.metadata.propsParams.map(p => p.sourceName ?? p.name) }] : [],
       defaults: ir.metadata.propsParams.filter(p => p.defaultValue !== undefined).map(p => this.seed(p.name, p.defaultValue!, p.parsed)),
-      locals: ir.metadata.localConstants.filter(c => c.value && !c.isJsx && !c.reassigned && !/^\s*(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/.test(c.value)).map(c => this.seed(c.name, c.value!, c.parsed)),
+      locals: ir.metadata.localConstants.filter(c => c.value && !c.isJsx && !c.reassigned && c.systemConstructKind !== 'createContext' && !/^\s*(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/.test(c.value)).map(c => this.seed(c.name, c.value!, c.parsed)),
       signals: ir.metadata.signals.map(s => this.seed(s.getter, s.initialValue, s.parsed)),
       memos: ir.metadata.memos.map(m => this.seed(m.name, m.bodyExpr!)),
+      contextDefaults,
       expressions: {},
       attributes: {},
       rawTexts: {},
       sorts: {},
       preambles: {},
+      providers: {},
       children: {},
     }
     const body = this.renderNode(ir.root)
@@ -145,8 +153,20 @@ export class CroTemplateAdapter extends BaseAdapter {
       case 'fragment': return this.renderChildren(node.children)
       case 'component': return this.renderComponent(node)
       case 'slot': return '<&HTML-AND-JAVASCRIPT(.bf.childrenHtml)>'
+      case 'provider': return this.renderProvider(node)
       default: throw new Error(`Cro adapter: unsupported node ${node.type}`)
     }
+  }
+
+  private renderProvider(provider: IRProvider): string {
+    const value = provider.valueProp.value
+    const ast = value.kind === 'expression' ? (value.parsed ?? parseExpression(value.expr))
+      : value.kind === 'literal' ? { kind: 'literal', value: value.value, literalType: 'string' } as ParsedExpr
+      : null
+    if (!ast || ast.kind === 'unsupported') throw new Error(`Cro adapter: unsupported provider value ${provider.contextName}`)
+    const id = `v${Object.keys(this.manifest.providers).length}`
+    this.manifest.providers[id] = { contextName: provider.contextName, value: ast, rows: [...this.rows], children: this.renderChildren(provider.children) }
+    return `<&HTML-AND-JAVASCRIPT(.bf.provider('${id}'${this.rows.map(row => `, ${this.rowArg(row)}`).join('')}))>`
   }
 
   renderElement(element: IRElement): string {
