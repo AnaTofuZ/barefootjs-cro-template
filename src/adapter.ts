@@ -4,6 +4,7 @@ import type {
   AdapterGenerateOptions, AdapterOutput, ComponentIR, IRNode, IRElement,
   IRExpression, IRConditional, IRLoop, IRComponent, IRTemplatePart, ParsedExpr, AttrValue,
   IRProvider,
+  IRIfStatement,
 } from '@barefootjs/jsx'
 
 type Seed = { name: string; from?: string; value?: string | number | boolean | null; expr?: ParsedExpr }
@@ -154,8 +155,19 @@ export class CroTemplateAdapter extends BaseAdapter {
       case 'component': return this.renderComponent(node)
       case 'slot': return '<&HTML-AND-JAVASCRIPT(.bf.childrenHtml)>'
       case 'provider': return this.renderProvider(node)
+      case 'if-statement': return this.renderIfStatement(node)
       default: throw new Error(`Cro adapter: unsupported node ${node.type}`)
     }
+  }
+
+  private renderIfStatement(statement: IRIfStatement): string {
+    if (statement.scopeVariables.length) throw new Error('Cro adapter: conditional return with scoped declarations is not supported yet')
+    let test: string
+    try { test = this.condition(statement.condition) }
+    catch { test = `?{ ${this.register(statement.condition, statement.parsedCondition)} }` }
+    const yes = this.renderNode(statement.consequent)
+    const no = statement.alternate ? this.renderNode(statement.alternate) : ''
+    return `<${test}>${yes}</${test[0]}>${no ? `<!>${no}</!>` : ''}`
   }
 
   private renderProvider(provider: IRProvider): string {
