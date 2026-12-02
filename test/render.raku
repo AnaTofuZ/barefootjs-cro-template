@@ -96,6 +96,18 @@ like $parent, / '<span' .* 'bf-h=' .* 'bf-m="s0"' .* '>Ada' /, 'nested child rec
 spurt '/tmp/barefoot-children.crotmp', '<section><&HTML-AND-JAVASCRIPT(.bf.childrenHtml)></section>';
 my %child-manifest = component => 'Card', propsObjectName => 'props', propAliases => {}, defaults => [], locals => [], signals => [], memos => [], expressions => {}, children => {};
 is render-barefoot('/tmp/barefoot-children.crotmp', { children => '<script>alert(1)</script>' }, %child-manifest), '<section>&lt;script&gt;alert(1)&lt;/script&gt;</section>', 'external children text is escaped';
+my $jsx-prop-evaluator = BarefootJS::Cro::Expr.new(
+    data => { props => { header => '<strong>safe</strong>' } },
+    propsObjectName => 'props', htmlProps => { header => True },
+    expressions => { e0 => { ast => { kind => 'member', object => { kind => 'identifier', name => 'props' }, property => 'header' }, rows => [] } },
+);
+is $jsx-prop-evaluator.text('e0'), '<strong>safe</strong>', 'compiler-rendered JSX prop is inserted as markup';
+my $plain-prop-evaluator = BarefootJS::Cro::Expr.new(
+    data => { props => { header => '<script>bad</script>' } },
+    propsObjectName => 'props', htmlProps => {},
+    expressions => { e0 => { ast => { kind => 'member', object => { kind => 'identifier', name => 'props' }, property => 'header' }, rows => [] } },
+);
+is $plain-prop-evaluator.text('e0'), '&lt;script&gt;bad&lt;/script&gt;', 'ordinary prop remains escaped';
 spurt '/tmp/barefoot-attr-conditional.crotmp', '<div class="<?.ready>on</?><!>off</!>"></div>';
 is render-template('/tmp/barefoot-attr-conditional.crotmp', { ready => True }), '<div class="on"></div>', 'Cro conditional works inside an attribute';
 done-testing;

@@ -7,7 +7,7 @@ import type {
   IRIfStatement,
 } from '@barefootjs/jsx'
 
-type Seed = { name: string; from?: string; value?: string | number | boolean | null; expr?: ParsedExpr }
+type Seed = { name: string; from?: string; value?: string | number | boolean | null; expr?: ParsedExpr; markup?: string }
 type Child = { name: string; slotId: string | null; props: Seed[]; rows: string[]; deriveScope: boolean; children?: string }
 type RawText = { tag: 'style' | 'script'; rows: string[]; parts: ({ text: string } | { ast: ParsedExpr })[] }
 type Preamble = { array: ParsedExpr; rows: string[]; param: string; index: string | null; bindings: NonNullable<IRLoop['paramBindings']>; declarations: { name: string; valueParsed: ParsedExpr }[]; filter?: { param: string; predicate: ParsedExpr }; sort?: ParsedExpr; chainOrder?: string; iterationShape?: string; objectIteration?: string }
@@ -343,6 +343,7 @@ export class CroTemplateAdapter extends BaseAdapter {
       if (p.value.kind === 'boolean-shorthand') return { name: p.name, value: true }
       if (p.value.kind === 'expression') return this.seed(p.name, p.value.expr, p.value.parsed)
       if (p.value.kind === 'spread') return this.seed('...', p.value.expr, p.value.parsed)
+      if (p.value.kind === 'jsx-children') return { name: p.name, markup: this.renderChildren(p.value.children) }
       throw new Error(`Cro adapter: unsupported ${p.value.kind} child prop`)
     })
     const id = `c${Object.keys(this.manifest.children).length}`

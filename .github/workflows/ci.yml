@@ -84,6 +84,10 @@ jobs:
           object-entries-map object-entries-typed-object-signal
           conditional-return-link conditional-return-button conditional-return-null
           signal-early-return record-const-index-early-return
+          jsx-element-prop jsx-element-prop-no-children jsx-element-prop-explicit-children
+          jsx-element-prop-renamed-destructure jsx-element-prop-rest-bag-static
+          jsx-element-prop-rest-bag-dynamic jsx-element-prop-fragment-conditional
+          children-passthrough-no-children children-passthrough-renamed
       - run: bunx playwright install --with-deps chromium
       - run: docker run -d --name barefootjs-cro-test -p 3100:3000 -v "$PWD:/app" barefootjs-cro raku examples/server.raku
       - run: curl --retry 15 --retry-delay 1 --retry-all-errors -fsS http://127.0.0.1:3100/ > /dev/null || { docker logs barefootjs-cro-test; exit 1; }

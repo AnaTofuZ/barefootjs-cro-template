@@ -11,6 +11,8 @@ has %.preambles;
 has %.providers;
 has %.contexts;
 has %.contextDefaults;
+has %.htmlProps;
+has $.propsObjectName;
 has %.children;
 has &.childRenderer;
 has $.scope;
@@ -42,10 +44,14 @@ method child(Str $id, *@rows) {
     my %scope;
     for $spec<rows>.list.kv -> $index, $name { %scope{$name} = @rows[$index] }
     my %props;
+    my %htmlProps;
+    my $childrenHtml;
     for $spec<props>.list -> $prop {
-        my $value = ($prop<from>:exists)
+        my $value = ($prop<markup>:exists)
+            ?? self.renderMarkup($prop<markup>, %scope)
+            !! (($prop<from>:exists)
             ?? %!data{$prop<from>}
-            !! (($prop<expr>:exists) ?? self.evaluate($prop<expr>, %scope) !! $prop<value>);
+            !! (($prop<expr>:exists) ?? self.evaluate($prop<expr>, %scope) !! $prop<value>));
         if $prop<name> eq '...' {
             if $value.defined {
                 die 'Component prop spread must be an object' unless $value ~~ Associative;
@@ -53,18 +59,23 @@ method child(Str $id, *@rows) {
             }
         } else {
             %props{$prop<name>} = $value;
+            %htmlProps{$prop<name>} = True if $prop<markup>:exists;
+            $childrenHtml = $value if $prop<name> eq 'children' && ($prop<markup>:exists);
         }
     }
-    my $childrenHtml;
     if $spec<children>:exists {
-        my %context = %!data;
-        %context<bf> = self;
-        %context<bfScope> = $!scope;
-        for %scope.kv -> $name, $value { %context{$name} = $value }
-        $childrenHtml = parse-template($spec<children>).render(%context);
+        $childrenHtml = self.renderMarkup($spec<children>, %scope);
         %props<children> = $childrenHtml;
     }
-    &!childRenderer($spec, %props, self, $childrenHtml);
+    &!childRenderer($spec, %props, self, $childrenHtml, %htmlProps);
+}
+
+method renderMarkup(Str $template, %scope = {}) {
+    my %context = %!data;
+    %context<bf> = self;
+    %context<bfScope> = $!scope;
+    for %scope.kv -> $name, $value { %context{$name} = $value }
+    parse-template($template).render(%context);
 }
 
 method provider(Str $id, *@rows) {
@@ -107,6 +118,11 @@ method html(Str $id, *@rows) {
 method text(Str $id, *@rows) {
     my $value = self.eval($id, |@rows);
     return '' unless $value.defined && $value !~~ Bool;
+    my $ast = %!expressions{$id}<ast>;
+    my $name = $ast<kind> eq 'identifier' ?? $ast<name>
+        !! ($ast<kind> eq 'member' && $ast<object><kind> eq 'identifier'
+            ?? ($ast<object><name> eq $!propsObjectName ?? $ast<property> !! $ast<object><name> ~ '.' ~ $ast<property>) !! '');
+    return $value.Str if %!htmlProps{$name}:exists;
     escape-attr(js-string($value)).subst("'", '&#39;', :g);
 }
 
