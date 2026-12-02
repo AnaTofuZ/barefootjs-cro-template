@@ -90,6 +90,10 @@ jobs:
           children-passthrough-no-children children-passthrough-renamed
           jsx-prop-loop-row-spread-required jsx-prop-loop-row-element-spread-optional
           jsx-prop-loop-row-component-spread-optional
+          jsx-prop-nested-component-forwarded jsx-prop-nested-component-positions
+          jsx-prop-nested-component-conditional jsx-prop-template-delimiters
+          jsx-prop-loop-row jsx-prop-loop-row-element-dynamic
+          jsx-prop-loop-row-component-dynamic
       - run: bunx playwright install --with-deps chromium
       - run: docker run -d --name barefootjs-cro-test -p 3100:3000 -v "$PWD:/app" barefootjs-cro raku examples/server.raku
       - run: curl --retry 15 --retry-delay 1 --retry-all-errors -fsS http://127.0.0.1:3100/ > /dev/null || { docker logs barefootjs-cro-test; exit 1; }

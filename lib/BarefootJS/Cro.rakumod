@@ -39,21 +39,25 @@ sub render-barefoot(Str:D $template, %props, %manifest, :%registry = {}, :%conte
     for %manifest<defaults>.list -> %seed {
         next if $model.values{%seed<name>}:exists;
         $model.set(%seed<name>, %seed<expr>:exists ?? $model.evaluate(%seed<expr>) !! %seed<value>);
+        $model.inheritHtmlProp(%seed);
     }
     for (%manifest<locals> // []).list -> %seed {
         my $value = (%seed<from>:exists)
             ?? $model.values{%seed<from>}
             !! ((%seed<expr>:exists) ?? $model.evaluate(%seed<expr>) !! %seed<value>);
         $model.set(%seed<name>, $value);
+        $model.inheritHtmlProp(%seed);
     }
     for %manifest<signals>.list -> %seed {
         my $value = (%seed<from>:exists)
             ?? $model.values{%seed<from>}
             !! ((%seed<expr>:exists) ?? $model.evaluate(%seed<expr>) !! %seed<value>);
         $model.set(%seed<name>, $value);
+        $model.inheritHtmlProp(%seed);
     }
     for (%manifest<memos> // []).list -> %seed {
         $model.set(%seed<name>, (%seed<expr>:exists) ?? $model.evaluate(%seed<expr>) !! %seed<value>);
+        $model.inheritHtmlProp(%seed);
     }
     my %data = $model.values;
     %data<bfScope> = $scope;

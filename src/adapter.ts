@@ -233,8 +233,9 @@ export class CroTemplateAdapter extends BaseAdapter {
     if (expr.clientOnly) return expr.slotId ? `<!--bf:${expr.slotId}--><!--/-->` : ''
     if (expr.expr === 'null' || expr.expr === 'undefined') return ''
     if (expr.expr.trim() === 'children' || (this.propsObjectName && expr.expr.trim() === `${this.propsObjectName}.children`)) return '<&HTML-AND-JAVASCRIPT(.bf.childrenHtml)>'
-    if (/^'[^'\\]*'$/.test(expr.expr)) return html(expr.expr.slice(1, -1))
-    if (/^"(?:[^"\\]|\\.)*"$/.test(expr.expr)) return html(JSON.parse(expr.expr))
+    const literal = /^'[^'\\]*'$/.test(expr.expr) ? html(expr.expr.slice(1, -1))
+      : /^"(?:[^"\\]|\\.)*"$/.test(expr.expr) ? html(JSON.parse(expr.expr)) : undefined
+    if (literal !== undefined) return expr.reactive && expr.slotId ? `<!--bf:${expr.slotId}-->${literal}<!--/-->` : literal
     const evalCall = this.register(expr.expr, expr.parsed)
     const value = !this.rcdataDepth && /\bchildren\b/.test(expr.expr)
       ? `<&HTML-AND-JAVASCRIPT(${evalCall.replace('.bf.eval(', '.bf.html(')})>`
