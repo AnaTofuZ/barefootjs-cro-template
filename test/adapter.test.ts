@@ -13,9 +13,9 @@ test('counter emits Cro markup and matching hydration markers', () => {
   expect(result.errors).toEqual([])
   const template = result.files.find(f => f.type === 'markedTemplate')!.content
   expect(template).toContain('bf-s="<.bfScope>" <&HTML-AND-JAVASCRIPT(.bf.rootAttrs)>')
-  expect(template).toContain('<!--bf:s0--><.count><!--/-->')
+  expect(template).toContain("<!--bf:s0--><&HTML-AND-JAVASCRIPT(.bf.text('e0'))><!--/-->")
   expect(template).toContain('<script type="module" src="/Counter.client.js"></script>')
-  expect(adapter.manifest).toEqual({ component: 'Counter', propsObjectName: null, propAliases: {}, restProps: [], defaults: [{ name: 'initial', value: 0 }], locals: [], signals: [{ name: 'count', from: 'initial' }], memos: [], expressions: {}, attributes: {}, rawTexts: {}, sorts: {}, children: {} })
+  expect(adapter.manifest).toEqual({ component: 'Counter', propsObjectName: null, propAliases: {}, restProps: [], defaults: [{ name: 'initial', value: 0 }], locals: [], signals: [{ name: 'count', from: 'initial' }], memos: [], expressions: { e0: { ast: { kind: 'call', callee: { kind: 'identifier', name: 'count' }, args: [] }, rows: [] } }, attributes: {}, rawTexts: {}, sorts: {}, preambles: {}, children: {} })
 })
 
 test('arithmetic expressions are evaluated in Raku', () => {
@@ -23,7 +23,7 @@ test('arithmetic expressions are evaluated in Raku', () => {
   const source = `export function Display({ n }: { n: number }) { return <p>{n + 1}</p> }`
   const result = compileJSX(source, 'Display.tsx', { adapter })
   expect(result.errors).toEqual([])
-  expect(result.files.find(f => f.type === 'markedTemplate')!.content).toContain("<.bf.eval('e0')>")
+  expect(result.files.find(f => f.type === 'markedTemplate')!.content).toContain("<&HTML-AND-JAVASCRIPT(.bf.text('e0'))>")
   expect(adapter.manifest.expressions.e0.ast.kind).toBe('binary')
 })
 
@@ -32,7 +32,7 @@ test('prop array maps to Cro iteration', () => {
   const source = `export function List({ items }: { items: string[] }) { return <ul>{items.map(item => <li key={item}>{item}</li>)}</ul> }`
   const result = compileJSX(source, 'List.tsx', { adapter })
   expect(result.errors).toEqual([])
-  expect(result.files.find(f => f.type === 'markedTemplate')!.content).toContain('<@.items : $item><li data-key="<$item>"><!--bf:s0--><$item><!--/--></li></@>')
+  expect(result.files.find(f => f.type === 'markedTemplate')!.content).toContain('<@.items : $item><li data-key="<&HTML-AND-JAVASCRIPT(.bf.keyAttr(\'e0\', $item))>"><!--bf:s0--><&HTML-AND-JAVASCRIPT(.bf.text(\'e1\', $item))><!--/--></li></@>')
 })
 
 test('conditional branches use Cro conditions', () => {

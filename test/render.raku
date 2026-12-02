@@ -61,6 +61,13 @@ my @reversible = <a b>;
 my $reverse-evaluator = BarefootJS::Cro::Expr.new(data => { items => @reversible });
 $reverse-evaluator.evaluate({ kind => 'array-method', method => 'reverse', object => { kind => 'identifier', name => 'items' }, args => [] });
 is-deeply $reverse-evaluator.values<items>, ['b', 'a'], 'reverse mutates its source array';
+my $preamble-evaluator = BarefootJS::Cro::Expr.new(
+    data => from-json('{"items":[{"keep":true,"label":"ok"},{"keep":false}]}'),
+    preambles => from-json('{"p0":{"array":{"kind":"identifier","name":"items"},"rows":[],"param":"item","index":null,"bindings":[],"filter":{"param":"row","predicate":{"kind":"member","object":{"kind":"identifier","name":"row"},"property":"keep"}},"declarations":[{"name":"base","valueParsed":{"kind":"member","object":{"kind":"identifier","name":"item"},"property":"label"}},{"name":"text","valueParsed":{"kind":"binary","op":"+","left":{"kind":"identifier","name":"base"},"right":{"kind":"literal","value":"!"}}}]}}'),
+);
+my @preamble-rows = $preamble-evaluator.preambleRows('p0');
+is @preamble-rows.elems, 1, 'preamble only runs for filtered rows';
+is @preamble-rows[0]<locals><text>, 'ok!', 'preamble declarations read earlier locals';
 my %list = from-json 'examples/generated/List.json'.IO.slurp;
 like render-barefoot('examples/generated/List.crotmp', from-json('{"items":[{"id":"a","price":5}]}'), %list), / '<li data-key="a"><!--bf:s0-->10<!--/--></li>' /, 'row expression reads scoped data';
 my %nested = from-json 'examples/generated/Nested.json'.IO.slurp;

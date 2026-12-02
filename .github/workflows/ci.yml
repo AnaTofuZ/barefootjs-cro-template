@@ -64,6 +64,16 @@ jobs:
           array-slice array-slice-copy array-indexOf array-lastIndexOf array-includes
           array-reverse array-toReversed array-concat array-concat-copy
           array-entries array-values array-keys
+          loop-preamble-attr-value loop-preamble-chained-filter
+          loop-preamble-conditional-reactive loop-preamble-local-shadow
+          component-row-loop-preamble-handler map-preamble-branch-body
+          loop-preamble-template-literal nested-loop-preamble-shadows-row-binding
+          loop-destructure-markup-key destructure-nested-object-in-map
+          rest-destructure-object-spread-in-map rest-destructure-nested-in-map
+          loop-element-row-child-children-destructured-row
+          nested-destructured-rows-read-outer-list destructure-length-in-map
+          number-preamble-alias
+          flatmap-expression-body
       - run: bunx playwright install --with-deps chromium
       - run: docker run -d --name barefootjs-cro-test -p 3100:3000 -v "$PWD:/app" barefootjs-cro raku examples/server.raku
       - run: curl --retry 15 --retry-delay 1 --retry-all-errors -fsS http://127.0.0.1:3100/ > /dev/null || { docker logs barefootjs-cro-test; exit 1; }

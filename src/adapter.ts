@@ -8,7 +8,8 @@ import type {
 type Seed = { name: string; from?: string; value?: string | number | boolean | null; expr?: ParsedExpr }
 type Child = { name: string; slotId: string | null; props: Seed[]; rows: string[]; deriveScope: boolean; children?: string }
 type RawText = { tag: 'style' | 'script'; rows: string[]; parts: ({ text: string } | { ast: ParsedExpr })[] }
-export type CroManifest = { component: string; propsObjectName: string | null; propAliases: Record<string, string>; restProps: { name: string; exclude: string[] }[]; defaults: Seed[]; locals: Seed[]; signals: Seed[]; memos: Seed[]; expressions: Record<string, { ast: ParsedExpr; rows: string[] }>; attributes: Record<string, { rows: string[]; entries: { name: string; value: AttrValue; skipUndefined?: boolean }[] }>; rawTexts: Record<string, RawText>; sorts: Record<string, { array: ParsedExpr; comparator: ParsedExpr; rows: string[] }>; children: Record<string, Child> }
+type Preamble = { array: ParsedExpr; rows: string[]; param: string; index: string | null; bindings: NonNullable<IRLoop['paramBindings']>; declarations: { name: string; valueParsed: ParsedExpr }[]; filter?: { param: string; predicate: ParsedExpr }; sort?: ParsedExpr; chainOrder?: string; iterationShape?: string }
+export type CroManifest = { component: string; propsObjectName: string | null; propAliases: Record<string, string>; restProps: { name: string; exclude: string[] }[]; defaults: Seed[]; locals: Seed[]; signals: Seed[]; memos: Seed[]; expressions: Record<string, { ast: ParsedExpr; rows: string[] }>; attributes: Record<string, { rows: string[]; entries: { name: string; value: AttrValue; skipUndefined?: boolean }[] }>; rawTexts: Record<string, RawText>; sorts: Record<string, { array: ParsedExpr; comparator: ParsedExpr; rows: string[] }>; preambles: Record<string, Preamble>; children: Record<string, Child> }
 
 const html = (s: string) => s.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'])
@@ -18,7 +19,7 @@ export class CroTemplateAdapter extends BaseAdapter {
   name = 'cro-template'
   extension = '.crotmp'
   templatesPerComponent = true
-  manifest: CroManifest = { component: '', propsObjectName: null, propAliases: {}, restProps: [], defaults: [], locals: [], signals: [], memos: [], expressions: {}, attributes: {}, rawTexts: {}, sorts: {}, children: {} }
+  manifest: CroManifest = { component: '', propsObjectName: null, propAliases: {}, restProps: [], defaults: [], locals: [], signals: [], memos: [], expressions: {}, attributes: {}, rawTexts: {}, sorts: {}, preambles: {}, children: {} }
   manifests: Record<string, CroManifest> = {}
   private props = new Set<string>()
   private propsObjectName: string | null = null
@@ -52,6 +53,7 @@ export class CroTemplateAdapter extends BaseAdapter {
       attributes: {},
       rawTexts: {},
       sorts: {},
+      preambles: {},
       children: {},
     }
     const body = this.renderNode(ir.root)
@@ -174,7 +176,7 @@ export class CroTemplateAdapter extends BaseAdapter {
     }
     if (element.needsScope) attrs.push(this.renderScopeMarker(''))
     if (element.slotId) attrs.push(this.renderSlotMarker(element.slotId))
-    if (element.keyAttr?.value) attrs.push(`${element.keyAttr.name}="${this.ref(element.keyAttr.value)}"`)
+    if (element.keyAttr?.value) attrs.push(`${element.keyAttr.name}="<&HTML-AND-JAVASCRIPT(${this.register(element.keyAttr.value).replace('.bf.eval(', '.bf.keyAttr(')})>"`)
     const start = `<${element.tag}${attrs.length ? ' ' + attrs.join(' ') : ''}>`
     if (voidTags.has(element.tag)) return start
     if (element.rawTextContent) {
@@ -201,13 +203,10 @@ export class CroTemplateAdapter extends BaseAdapter {
     if (expr.expr.trim() === 'children' || (this.propsObjectName && expr.expr.trim() === `${this.propsObjectName}.children`)) return '<&HTML-AND-JAVASCRIPT(.bf.childrenHtml)>'
     if (/^'[^'\\]*'$/.test(expr.expr)) return html(expr.expr.slice(1, -1))
     if (/^"(?:[^"\\]|\\.)*"$/.test(expr.expr)) return html(JSON.parse(expr.expr))
-    let value: string
-    if (this.rcdataDepth) value = `<&HTML-AND-JAVASCRIPT(${this.register(expr.expr, expr.parsed).replace('.bf.eval(', '.bf.text(')})>`
-    else if (/\bchildren\b/.test(expr.expr)) value = `<&HTML-AND-JAVASCRIPT(${this.register(expr.expr, expr.parsed).replace('.bf.eval(', '.bf.html(')})>`
-    else {
-      try { value = this.ref(expr.expr) }
-      catch { value = `<${this.register(expr.expr, expr.parsed)}>` }
-    }
+    const evalCall = this.register(expr.expr, expr.parsed)
+    const value = !this.rcdataDepth && /\bchildren\b/.test(expr.expr)
+      ? `<&HTML-AND-JAVASCRIPT(${evalCall.replace('.bf.eval(', '.bf.html(')})>`
+      : `<&HTML-AND-JAVASCRIPT(${evalCall.replace('.bf.eval(', '.bf.text(')})>`
     return (expr.reactive || this.reactiveLoopDepth > 0 || this.slotRows.size > 0) && expr.slotId ? `<!--bf:${expr.slotId}-->${value}<!--/-->` : value
   }
 
@@ -224,7 +223,8 @@ export class CroTemplateAdapter extends BaseAdapter {
   }
 
   renderLoop(loop: IRLoop): string {
-    if (loop.method || loop.preamble) throw new Error('Cro adapter: this loop form is not supported yet')
+    if (loop.flatMapCallback) throw new Error('Cro adapter: complex flatMap callbacks are not supported yet')
+    if (loop.preamble || loop.paramBindings?.length) return this.renderPreambleLoop(loop)
     let source: string
     try { source = this.ref(loop.array) }
     catch { source = `<${this.register(loop.array, loop.arrayParsed)}>` }
@@ -269,6 +269,40 @@ export class CroTemplateAdapter extends BaseAdapter {
       if (oldIndex) this.rowRefs.set(loop.index, oldIndex); else this.rowRefs.delete(loop.index)
     }
     return `<!--bf-loop:${loop.markerId}--><@${source.slice(1, -1)} : $${loop.index ? entry : loop.param}>${body}</@><!--bf-/loop:${loop.markerId}-->`
+  }
+
+  private renderPreambleLoop(loop: IRLoop): string {
+    const declarations = loop.preamble?.declarations ?? []
+    if (loop.preamble && !loop.preamble.declarations) throw new Error('Cro adapter: loop preamble cannot be reduced to value declarations')
+    const bindings = loop.paramBindings ?? []
+    if (bindings.some(binding => !binding.segments)) throw new Error('Cro adapter: loop destructure requires structured binding paths')
+    const array = loop.arrayParsed ?? parseExpression(loop.array)
+    if (array.kind === 'unsupported') throw new Error(`Cro adapter: unsupported loop array ${loop.array}`)
+    const id = `p${Object.keys(this.manifest.preambles).length}`
+    const outerRows = [...this.rows]
+    const filter = loop.filterPredicate && { param: loop.filterPredicate.param, predicate: loop.filterPredicate.predicate ?? parseExpression(loop.filterPredicate.raw) }
+    this.manifest.preambles[id] = { array, rows: outerRows, param: loop.param, index: loop.index, bindings, declarations, ...(filter ? { filter } : {}), ...(loop.sortComparator ? { sort: loop.sortComparator.arrow } : {}), chainOrder: loop.chainOrder, iterationShape: loop.iterationShape }
+    const entry = `_bfRow${this.rows.length}`
+    const names = [...(bindings.length ? bindings.map(b => b.name) : [loop.param]), ...(loop.index ? [loop.index] : []), ...declarations.map(d => d.name)]
+    const oldRefs = new Map(names.map(name => [name, this.rowRefs.get(name)]))
+    const oldSlots = new Set(this.slotRows)
+    for (const name of names) this.slotRows.delete(name)
+    if (!bindings.length) this.rowRefs.set(loop.param, `${entry}.value`)
+    for (const binding of bindings) this.rowRefs.set(binding.name, `${entry}.locals.${binding.name}`)
+    if (loop.index) this.rowRefs.set(loop.index, `${entry}.index`)
+    for (const declaration of declarations) this.rowRefs.set(declaration.name, `${entry}.locals.${declaration.name}`)
+    this.rows.push(...names)
+    this.reactiveLoopDepth++
+    const body = this.renderChildren(loop.children)
+    this.reactiveLoopDepth--
+    this.rows.splice(-names.length)
+    this.slotRows = oldSlots
+    for (const [name, ref] of oldRefs) {
+      if (ref === undefined) this.rowRefs.delete(name)
+      else this.rowRefs.set(name, ref)
+    }
+    const args = outerRows.map(row => `, ${this.rowArg(row)}`).join('')
+    return `<!--bf-loop:${loop.markerId}--><@.bf.preambleRows('${id}'${args}) : $${entry}>${body}</@><!--bf-/loop:${loop.markerId}-->`
   }
 
   renderComponent(comp: IRComponent): string {

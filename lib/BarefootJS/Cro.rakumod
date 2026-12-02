@@ -14,7 +14,7 @@ sub render-barefoot(Str:D $template, %props, %manifest, :%registry = {}, :$paren
             :parentScope($parent.scope), :mountSlot($spec<slotId>), :isChild(True), deriveScope => $spec<deriveScope>, :$childrenHtml);
     };
     my $model = BarefootJS::Cro::Expr.new(
-        data => %props, expressions => (%manifest<expressions> // {}), attributes => (%manifest<attributes> // {}), rawTexts => (%manifest<rawTexts> // {}), sorts => (%manifest<sorts> // {}),
+        data => %props, expressions => (%manifest<expressions> // {}), attributes => (%manifest<attributes> // {}), rawTexts => (%manifest<rawTexts> // {}), sorts => (%manifest<sorts> // {}), preambles => (%manifest<preambles> // {}),
         children => (%manifest<children> // {}), childRenderer => &renderChild,
         :$scope, :$parentScope, :$mountSlot, :$isChild, :$childrenHtml, propsJson => to-json(%props));
     if %manifest<propsObjectName> {

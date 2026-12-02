@@ -7,6 +7,7 @@ has %.expressions;
 has %.attributes;
 has %.rawTexts;
 has %.sorts;
+has %.preambles;
 has %.children;
 has &.childRenderer;
 has $.scope;
@@ -73,6 +74,8 @@ method present(Str $id, *@rows) { self.eval($id, |@rows).defined }
 
 method attr(Str $id, *@rows) { escape-attr(js-string(self.eval($id, |@rows))) }
 
+method keyAttr(Str $id, *@rows) { escape-attr(js-string(self.eval($id, |@rows))).subst("'", '&#39;', :g) }
+
 method html(Str $id, *@rows) {
     my $value = self.eval($id, |@rows);
     return '' unless $value.defined;
@@ -83,7 +86,7 @@ method html(Str $id, *@rows) {
 method text(Str $id, *@rows) {
     my $value = self.eval($id, |@rows);
     return '' unless $value.defined && $value !~~ Bool;
-    escape-attr($value);
+    escape-attr(js-string($value)).subst("'", '&#39;', :g);
 }
 
 method indexed(Str $id, *@rows) {
@@ -124,6 +127,63 @@ method sorted(Str $id, *@rows) {
 
 method indexedSorted(Str $id, *@rows) {
     self.sorted($id, |@rows).list.kv.map(-> $index, $value { { index => $index, value => $value } }).Array;
+}
+
+method preambleRows(Str $id, *@rows) {
+    my $spec = %!preambles{$id} // die "Missing preamble $id";
+    my %outer;
+    for $spec<rows>.list.kv -> $index, $name { %outer{$name} = @rows[$index] }
+    my @items = self.evaluate($spec<array>, %outer).list;
+    @items = (^@items.elems).Array if ($spec<iterationShape> // '') eq 'keys';
+    my &filtered = -> @values {
+        $spec<filter>:exists
+            ?? @values.grep(-> $item {
+                my %scope = %outer;
+                %scope{$spec<filter><param>} = $item;
+                js-truthy(self.evaluate($spec<filter><predicate>, %scope));
+            }).Array
+            !! @values.Array;
+    };
+    @items = &filtered(@items) if ($spec<chainOrder> // '') eq 'filter-sort';
+    @items = self.sortValues(@items, $spec<sort>, %outer) if $spec<sort>:exists;
+    @items = &filtered(@items) unless ($spec<chainOrder> // '') eq 'filter-sort';
+    my @output;
+    for @items.kv -> $index, $item {
+        my %scope = %outer;
+        %scope{$spec<param>} = $item;
+        %scope{$spec<index>} = $index if $spec<index>.defined;
+        my %locals;
+        for ($spec<bindings> // []).list -> $binding {
+            my $value = $item;
+            for $binding<segments>.list -> $segment {
+                if $segment<kind> eq 'field' {
+                    $value = $segment<key> eq 'length' && ($value ~~ Positional || $value ~~ Str)
+                        ?? ($value ~~ Str ?? $value.chars !! $value.elems)
+                        !! $value{$segment<key>};
+                } else {
+                    $value = $value[$segment<index>];
+                }
+            }
+            if $binding<rest>:exists {
+                if $binding<rest><kind> eq 'object' {
+                    my %remaining = $value.Hash;
+                    for $binding<rest><exclude>.list -> $excluded { %remaining{$excluded<key>}:delete }
+                    $value = %remaining;
+                } else {
+                    $value = $value.list.skip($binding<rest><from>).Array;
+                }
+            }
+            %scope{$binding<name>} = $value;
+            %locals{$binding<name>} = $value;
+        }
+        for $spec<declarations>.list -> $declaration {
+            my $value = self.evaluate($declaration<valueParsed>, %scope);
+            %scope{$declaration<name>} = $value;
+            %locals{$declaration<name>} = $value;
+        }
+        @output.push({ value => $item, index => $index, locals => %locals });
+    }
+    @output.Array;
 }
 
 method attrs(Str $id, *@rows) {
@@ -305,6 +365,8 @@ method evaluate($node, %scope = {}) {
             my @args = $node<args>.map({ self.evaluate($_, %scope) });
             given $node<method> {
                 when 'join' { return $object.list.map({ js-string($_) }).join(@args.elems ?? js-string(@args[0]) !! ',') }
+                when 'toUpperCase' { return $object.Str.uc }
+                when 'toLowerCase' { return $object.Str.lc }
                 when 'at' {
                     my $index = @args.elems ?? @args[0].Int !! 0;
                     $index += $object.elems if $index < 0;
@@ -386,6 +448,9 @@ method evaluate($node, %scope = {}) {
             if $callee<kind> eq 'identifier' && $node<args>.elems == 0 {
                 return %scope{$callee<name>} if %scope{$callee<name>}:exists;
                 return %!data{$callee<name>} if %!data{$callee<name>}:exists;
+            }
+            if $callee<kind> eq 'identifier' && $callee<name> eq 'String' && $node<args>.elems == 1 {
+                return js-string(self.evaluate($node<args>[0], %scope));
             }
             die 'Unsupported call';
         }
