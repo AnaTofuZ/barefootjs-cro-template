@@ -139,6 +139,11 @@ method htmlPropName($ast --> Str) {
     $name // '';
 }
 
+method inheritHtmlProp($seed) {
+    my $source = $seed<from> // ($seed<expr>:exists ?? self.htmlPropName($seed<expr>) !! '');
+    %!htmlProps{$seed<name>} = True if %!htmlProps{$source}:exists;
+}
+
 method indexed(Str $id, *@rows) {
     my $items = self.eval($id, |@rows);
     return $items.list.kv.map(-> $index, $value { { index => $index, value => $value } }).Array;
