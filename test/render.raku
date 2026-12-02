@@ -80,6 +80,13 @@ my $context-evaluator = BarefootJS::Cro::Expr.new(
 is $context-evaluator.eval('e0'), 'light', 'context default is available outside providers';
 is $context-evaluator.provider('v0'), 'darkbluedark', 'nested provider restores its parent value';
 is $context-evaluator.eval('e0'), 'light', 'provider restores the default after rendering';
+is-deeply $evaluator.flattenValues([1, [2, [3]]], 2), [1, 2, 3], 'flat respects nested depth';
+is $evaluator.evaluate(from-json('{"kind":"call","callee":{"kind":"member","object":{"kind":"array-literal","elements":[]},"property":"reduce"},"args":[{"kind":"arrow","params":["a","b"],"body":{"kind":"binary","op":"+","left":{"kind":"identifier","name":"a"},"right":{"kind":"identifier","name":"b"}}},{"kind":"literal","value":7}]}')), 7, 'reduce returns the seed for an empty array';
+my $object-iterator = BarefootJS::Cro::Expr.new(
+    data => { counts => { banana => 5, apple => 3 } },
+    preambles => from-json('{"p0":{"array":{"kind":"identifier","name":"counts"},"rows":[],"param":"value","index":"key","bindings":[],"declarations":[],"objectIteration":"entries"}}'),
+);
+is-deeply $object-iterator.preambleRows('p0').map({ [$_<index>, $_<value>] }).Array, [['apple', 3], ['banana', 5]], 'object entries use sorted string keys';
 my %list = from-json 'examples/generated/List.json'.IO.slurp;
 like render-barefoot('examples/generated/List.crotmp', from-json('{"items":[{"id":"a","price":5}]}'), %list), / '<li data-key="a"><!--bf:s0-->10<!--/--></li>' /, 'row expression reads scoped data';
 my %nested = from-json 'examples/generated/Nested.json'.IO.slurp;

@@ -9,7 +9,7 @@ import type {
 type Seed = { name: string; from?: string; value?: string | number | boolean | null; expr?: ParsedExpr }
 type Child = { name: string; slotId: string | null; props: Seed[]; rows: string[]; deriveScope: boolean; children?: string }
 type RawText = { tag: 'style' | 'script'; rows: string[]; parts: ({ text: string } | { ast: ParsedExpr })[] }
-type Preamble = { array: ParsedExpr; rows: string[]; param: string; index: string | null; bindings: NonNullable<IRLoop['paramBindings']>; declarations: { name: string; valueParsed: ParsedExpr }[]; filter?: { param: string; predicate: ParsedExpr }; sort?: ParsedExpr; chainOrder?: string; iterationShape?: string }
+type Preamble = { array: ParsedExpr; rows: string[]; param: string; index: string | null; bindings: NonNullable<IRLoop['paramBindings']>; declarations: { name: string; valueParsed: ParsedExpr }[]; filter?: { param: string; predicate: ParsedExpr }; sort?: ParsedExpr; chainOrder?: string; iterationShape?: string; objectIteration?: string }
 export type CroManifest = { component: string; propsObjectName: string | null; propAliases: Record<string, string>; restProps: { name: string; exclude: string[] }[]; defaults: Seed[]; locals: Seed[]; signals: Seed[]; memos: Seed[]; contextDefaults: Record<string, ParsedExpr>; expressions: Record<string, { ast: ParsedExpr; rows: string[] }>; attributes: Record<string, { rows: string[]; entries: { name: string; value: AttrValue; skipUndefined?: boolean }[] }>; rawTexts: Record<string, RawText>; sorts: Record<string, { array: ParsedExpr; comparator: ParsedExpr; rows: string[] }>; preambles: Record<string, Preamble>; providers: Record<string, { contextName: string; value: ParsedExpr; rows: string[]; children: string }>; children: Record<string, Child> }
 
 const html = (s: string) => s.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
@@ -244,7 +244,7 @@ export class CroTemplateAdapter extends BaseAdapter {
 
   renderLoop(loop: IRLoop): string {
     if (loop.flatMapCallback) throw new Error('Cro adapter: complex flatMap callbacks are not supported yet')
-    if (loop.preamble || loop.paramBindings?.length) return this.renderPreambleLoop(loop)
+    if (loop.preamble || loop.paramBindings?.length || loop.objectIteration) return this.renderPreambleLoop(loop)
     let source: string
     try { source = this.ref(loop.array) }
     catch { source = `<${this.register(loop.array, loop.arrayParsed)}>` }
@@ -301,7 +301,7 @@ export class CroTemplateAdapter extends BaseAdapter {
     const id = `p${Object.keys(this.manifest.preambles).length}`
     const outerRows = [...this.rows]
     const filter = loop.filterPredicate && { param: loop.filterPredicate.param, predicate: loop.filterPredicate.predicate ?? parseExpression(loop.filterPredicate.raw) }
-    this.manifest.preambles[id] = { array, rows: outerRows, param: loop.param, index: loop.index, bindings, declarations, ...(filter ? { filter } : {}), ...(loop.sortComparator ? { sort: loop.sortComparator.arrow } : {}), chainOrder: loop.chainOrder, iterationShape: loop.iterationShape }
+    this.manifest.preambles[id] = { array, rows: outerRows, param: loop.param, index: loop.index, bindings, declarations, ...(filter ? { filter } : {}), ...(loop.sortComparator ? { sort: loop.sortComparator.arrow } : {}), chainOrder: loop.chainOrder, iterationShape: loop.iterationShape, objectIteration: loop.objectIteration }
     const entry = `_bfRow${this.rows.length}`
     const names = [...(bindings.length ? bindings.map(b => b.name) : [loop.param]), ...(loop.index ? [loop.index] : []), ...declarations.map(d => d.name)]
     const oldRefs = new Map(names.map(name => [name, this.rowRefs.get(name)]))

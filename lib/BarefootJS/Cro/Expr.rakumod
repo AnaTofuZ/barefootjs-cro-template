@@ -139,6 +139,18 @@ method invokeArrow($arrow, @args, %scope = {}) {
     self.evaluate($arrow<body>, %callScope);
 }
 
+method flattenValues($items, Int $depth) {
+    my @out;
+    for $items.list -> $value {
+        if $value ~~ Positional && $depth != 0 {
+            @out.append(self.flattenValues($value, $depth < 0 ?? -1 !! $depth - 1).list);
+        } else {
+            @out.push($value);
+        }
+    }
+    @out.Array;
+}
+
 method sorted(Str $id, *@rows) {
     my $spec = %!sorts{$id} // die "Missing sort $id";
     my %scope;
@@ -154,7 +166,14 @@ method preambleRows(Str $id, *@rows) {
     my $spec = %!preambles{$id} // die "Missing preamble $id";
     my %outer;
     for $spec<rows>.list.kv -> $index, $name { %outer{$name} = @rows[$index] }
-    my @items = self.evaluate($spec<array>, %outer).list;
+    my $source = self.evaluate($spec<array>, %outer);
+    my @items = $source.list;
+    my @keys;
+    if $spec<objectIteration>.defined {
+        die 'Object iteration requires a map' unless $source ~~ Associative;
+        @keys = $source.keys.sort;
+        @items = $spec<objectIteration> eq 'keys' ?? @keys !! @keys.map({ $source{$_} });
+    }
     @items = (^@items.elems).Array if ($spec<iterationShape> // '') eq 'keys';
     my &filtered = -> @values {
         $spec<filter>:exists
@@ -172,7 +191,8 @@ method preambleRows(Str $id, *@rows) {
     for @items.kv -> $index, $item {
         my %scope = %outer;
         %scope{$spec<param>} = $item;
-        %scope{$spec<index>} = $index if $spec<index>.defined;
+        my $rowIndex = $spec<objectIteration>.defined && $spec<objectIteration> eq 'entries' ?? @keys[$index] !! $index;
+        %scope{$spec<index>} = $rowIndex if $spec<index>.defined;
         my %locals;
         for ($spec<bindings> // []).list -> $binding {
             my $value = $item;
@@ -202,7 +222,7 @@ method preambleRows(Str $id, *@rows) {
             %scope{$declaration<name>} = $value;
             %locals{$declaration<name>} = $value;
         }
-        @output.push({ value => $item, index => $index, locals => %locals });
+        @output.push({ value => $item, index => $rowIndex, locals => %locals });
     }
     @output.Array;
 }
@@ -426,6 +446,11 @@ method evaluate($node, %scope = {}) {
                 when 'join' { return $object.list.map({ js-string($_) }).join(@args.elems ?? js-string(@args[0]) !! ',') }
                 when 'toUpperCase' { return $object.Str.uc }
                 when 'toLowerCase' { return $object.Str.lc }
+                when 'flat' {
+                    my $depth = $node<args>.elems && $node<args>[0]<kind> eq 'identifier' && $node<args>[0]<name> eq 'Infinity'
+                        ?? -1 !! (@args.elems ?? @args[0].Int !! 1);
+                    return self.flattenValues($object, $depth);
+                }
                 when 'at' {
                     my $index = @args.elems ?? @args[0].Int !! 0;
                     $index += $object.elems if $index < 0;
@@ -465,6 +490,18 @@ method evaluate($node, %scope = {}) {
         }
         when 'call' {
             my $callee = $node<callee>;
+            if $callee<kind> eq 'member' && $callee<property> eq any(<reduce reduceRight>) && $node<args>.elems >= 1 && $node<args>[0]<kind> eq 'arrow' {
+                my $items = self.evaluate($callee<object>, %scope);
+                my @indices = ^$items.elems;
+                @indices = @indices.reverse if $callee<property> eq 'reduceRight';
+                my $acc = $node<args>.elems > 1 ?? self.evaluate($node<args>[1], %scope) !! Nil;
+                die 'Reduce of empty array without initial value' if !@indices.elems && $node<args>.elems == 1;
+                $acc = $items[@indices.shift] if $node<args>.elems == 1;
+                for @indices -> $index {
+                    $acc = self.invokeArrow($node<args>[0], [$acc, $items[$index], $index, $items], %scope);
+                }
+                return $acc;
+            }
             if $callee<kind> eq 'identifier' && $callee<name> eq 'useContext' && $node<args>.elems == 1 && $node<args>[0]<kind> eq 'identifier' {
                 my $name = $node<args>[0]<name>;
                 return %!contexts{$name} if %!contexts{$name}:exists;
