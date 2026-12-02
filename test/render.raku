@@ -2,6 +2,7 @@ use lib 'lib';
 use Test;
 use JSON::Fast;
 use BarefootJS::Cro;
+use BarefootJS::Cro::Expr;
 use Cro::WebApp::Template;
 
 my %manifest = from-json 'examples/generated/Counter.json'.IO.slurp;
@@ -27,4 +28,11 @@ spurt '/tmp/barefoot-expr.crotmp', q:to/TEMPLATE/;
 <?{ .bf.eval('yes') }><@.bf.eval('items') : $row><.bf.eval('row', $row)></@></?>
 TEMPLATE
 is render-template('/tmp/barefoot-expr.crotmp', { bf => ExprProbe.new }).trim, 'AB', 'Cro can evaluate scoped expressions through Raku';
+my $evaluator = BarefootJS::Cro::Expr.new(data => { n => 3 }, expressions => {
+    e0 => { ast => { kind => 'binary', op => '+', left => { kind => 'identifier', name => 'n' }, right => { kind => 'literal', value => 1 } }, rows => [] },
+});
+is $evaluator.eval('e0'), 4, 'Raku evaluates compiler arithmetic AST';
+is-deeply $evaluator.evaluate({ kind => 'array-literal', elements => [{ kind => 'literal', value => 1 }, { kind => 'literal', value => 2 }] }), [1, 2], 'Raku evaluates array seed';
+my %derived = from-json 'examples/generated/Derived.json'.IO.slurp;
+like render-barefoot('examples/generated/Derived.crotmp', {}, %derived), / '<!--bf:s0-->8<!--/-->' /, 'derived signal and expression render through Cro';
 done-testing;

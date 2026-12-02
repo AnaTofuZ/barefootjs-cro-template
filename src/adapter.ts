@@ -1,11 +1,11 @@
-import { BaseAdapter } from '@barefootjs/jsx'
+import { BaseAdapter, parseExpression } from '@barefootjs/jsx'
 import type {
   AdapterGenerateOptions, AdapterOutput, ComponentIR, IRNode, IRElement,
-  IRExpression, IRConditional, IRLoop, IRComponent,
+  IRExpression, IRConditional, IRLoop, IRComponent, ParsedExpr,
 } from '@barefootjs/jsx'
 
-type Seed = { name: string; from?: string; value?: string | number | boolean | null }
-export type CroManifest = { component: string; defaults: Seed[]; signals: Seed[] }
+type Seed = { name: string; from?: string; value?: string | number | boolean | null; expr?: ParsedExpr }
+export type CroManifest = { component: string; defaults: Seed[]; signals: Seed[]; expressions: Record<string, { ast: ParsedExpr; rows: string[] }> }
 
 const html = (s: string) => s.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;')
 const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'])
@@ -13,18 +13,20 @@ const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'in
 export class CroTemplateAdapter extends BaseAdapter {
   name = 'cro-template'
   extension = '.crotmp'
-  manifest: CroManifest = { component: '', defaults: [], signals: [] }
+  manifest: CroManifest = { component: '', defaults: [], signals: [], expressions: {} }
   private props = new Set<string>()
   private signals = new Set<string>()
-  private row: string | null = null
+  private rows: string[] = []
 
   generate(ir: ComponentIR, options: AdapterGenerateOptions = {}): AdapterOutput {
     this.props = new Set(ir.metadata.propsParams.map(p => p.name))
     this.signals = new Set(ir.metadata.signals.map(s => s.getter))
+    this.rows = []
     this.manifest = {
       component: ir.metadata.componentName,
       defaults: ir.metadata.propsParams.filter(p => p.defaultValue !== undefined).map(p => this.seed(p.name, p.defaultValue!)),
       signals: ir.metadata.signals.map(s => this.seed(s.getter, s.initialValue)),
+      expressions: {},
     }
     if (ir.metadata.memos.length) throw new Error('Cro adapter: createMemo is not supported yet')
     const body = this.renderNode(ir.root)
@@ -43,7 +45,17 @@ export class CroTemplateAdapter extends BaseAdapter {
     if (/^(?:-?\d+(?:\.\d+)?|true|false|null|"(?:[^"\\]|\\.)*"|'[^']*')$/.test(source)) {
       return { name, value: source.startsWith("'") ? source.slice(1, -1) : JSON.parse(source) }
     }
-    throw new Error(`Cro adapter: unsupported initial value ${source}`)
+    const expr = parseExpression(source)
+    if (expr.kind === 'unsupported') throw new Error(`Cro adapter: unsupported initial value ${source}`)
+    return { name, expr }
+  }
+
+  private register(source: string, parsed?: ParsedExpr): string {
+    const ast = parsed ?? parseExpression(source)
+    if (ast.kind === 'unsupported') throw new Error(`Cro adapter: unsupported expression ${source}`)
+    const id = `e${Object.keys(this.manifest.expressions).length}`
+    this.manifest.expressions[id] = { ast, rows: [...this.rows] }
+    return `.bf.eval('${id}'${this.rows.map(row => `, $${row}`).join('')})`
   }
 
   private ref(source: string): string {
@@ -51,9 +63,9 @@ export class CroTemplateAdapter extends BaseAdapter {
     const getter = s.match(/^([A-Za-z_$][\w$]*)\(\)$/)
     if (getter && this.signals.has(getter[1])) s = getter[1]
     const parts = s.split('.')
-    if (this.row && s === this.row) return `<$${s}>`
+    if (this.rows.includes(s)) return `<$${s}>`
     if (parts.length === 1 && (this.props.has(s) || this.signals.has(s))) return `<.${s}>`
-    if (this.row && parts[0] === this.row && parts.length > 1 && parts.every(p => /^[A-Za-z_][\w-]*$/.test(p))) return `<$${parts.join('.')}>`
+    if (this.rows.includes(parts[0]) && parts.length > 1 && parts.every(p => /^[A-Za-z_][\w-]*$/.test(p))) return `<$${parts.join('.')}>`
     if (this.props.has(parts[0]) && parts.length > 1 && parts.every(p => /^[A-Za-z_][\w-]*$/.test(p))) return `<.${parts.join('.')}>`
     throw new Error(`Cro adapter: unsupported expression ${source}`)
   }
@@ -87,7 +99,13 @@ export class CroTemplateAdapter extends BaseAdapter {
       switch (attr.value.kind) {
         case 'literal': attrs.push(`${name}="${html(attr.value.value)}"`); break
         case 'boolean-attr': attrs.push(name); break
-        case 'expression': attrs.push(`${name}="${this.ref(attr.value.expr)}"`); break
+        case 'expression': {
+          let value: string
+          try { value = this.ref(attr.value.expr) }
+          catch { value = `<${this.register(attr.value.expr, attr.value.parsed)}>` }
+          attrs.push(`${name}="${value}"`)
+          break
+        }
         default: throw new Error(`Cro adapter: unsupported ${attr.value.kind} attribute`)
       }
     }
@@ -102,13 +120,17 @@ export class CroTemplateAdapter extends BaseAdapter {
     if (expr.clientOnly || expr.expr === 'null' || expr.expr === 'undefined') return ''
     if (/^'[^'\\]*'$/.test(expr.expr)) return html(expr.expr.slice(1, -1))
     if (/^"(?:[^"\\]|\\.)*"$/.test(expr.expr)) return html(JSON.parse(expr.expr))
-    const value = this.ref(expr.expr)
+    let value: string
+    try { value = this.ref(expr.expr) }
+    catch { value = `<${this.register(expr.expr, expr.parsed)}>` }
     return expr.reactive && expr.slotId ? `<!--bf:${expr.slotId}-->${value}<!--/-->` : value
   }
 
   renderConditional(cond: IRConditional): string {
     if (cond.clientOnly) return ''
-    const test = this.condition(cond.condition)
+    let test: string
+    try { test = this.condition(cond.condition) }
+    catch { test = `?{ ${this.register(cond.condition, cond.parsedCondition)} }` }
     const yes = this.renderNode(cond.whenTrue)
     const no = this.renderNode(cond.whenFalse)
     const marker = cond.slotId ? `<!--bf-cond-start:${cond.slotId}-->` : ''
@@ -118,11 +140,12 @@ export class CroTemplateAdapter extends BaseAdapter {
 
   renderLoop(loop: IRLoop): string {
     if (loop.method || loop.index || loop.preamble) throw new Error('Cro adapter: this loop form is not supported yet')
-    const source = this.ref(loop.array)
-    const previous = this.row
-    this.row = loop.param
+    let source: string
+    try { source = this.ref(loop.array) }
+    catch { source = `<${this.register(loop.array, loop.arrayParsed)}>` }
+    this.rows.push(loop.param)
     const body = this.renderChildren(loop.children)
-    this.row = previous
+    this.rows.pop()
     return `<!--bf-loop:${loop.markerId}--><@${source.slice(1, -1)} : $${loop.param}>${body}</@><!--bf-/loop:${loop.markerId}-->`
   }
 

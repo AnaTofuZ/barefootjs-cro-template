@@ -15,12 +15,16 @@ test('counter emits Cro markup and matching hydration markers', () => {
   expect(template).toContain('bf-s="<.bfScope>" bf-r bf-p="<.bfProps>"')
   expect(template).toContain('<!--bf:s0--><.count><!--/-->')
   expect(template).toContain('<script type="module" src="/Counter.client.js"></script>')
-  expect(adapter.manifest).toEqual({ component: 'Counter', defaults: [{ name: 'initial', value: 0 }], signals: [{ name: 'count', from: 'initial' }] })
+  expect(adapter.manifest).toEqual({ component: 'Counter', defaults: [{ name: 'initial', value: 0 }], signals: [{ name: 'count', from: 'initial' }], expressions: {} })
 })
 
-test('unsupported expressions fail at compile time', () => {
+test('arithmetic expressions are evaluated in Raku', () => {
+  const adapter = new CroTemplateAdapter()
   const source = `export function Display({ n }: { n: number }) { return <p>{n + 1}</p> }`
-  expect(() => compileJSX(source, 'Display.tsx', { adapter: new CroTemplateAdapter() })).toThrow('unsupported expression')
+  const result = compileJSX(source, 'Display.tsx', { adapter })
+  expect(result.errors).toEqual([])
+  expect(result.files.find(f => f.type === 'markedTemplate')!.content).toContain("<.bf.eval('e0')>")
+  expect(adapter.manifest.expressions.e0.ast.kind).toBe('binary')
 })
 
 test('prop array maps to Cro iteration', () => {
