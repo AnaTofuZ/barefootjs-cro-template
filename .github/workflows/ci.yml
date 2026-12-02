@@ -20,6 +20,7 @@ jobs:
       - run: docker run --rm -v "$PWD:/app" barefootjs-cro raku test/render.raku
       - run: bunx playwright install --with-deps chromium
       - run: docker run -d --name barefootjs-cro-test -p 3100:3000 -v "$PWD:/app" barefootjs-cro raku examples/server.raku
+      - run: curl --retry 15 --retry-delay 1 --retry-connrefused -fsS http://127.0.0.1:3100/ > /dev/null
       - run: bunx playwright test e2e/hydration.spec.ts
       - if: always()
         run: docker stop barefootjs-cro-test || true
