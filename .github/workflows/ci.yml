@@ -24,7 +24,7 @@ jobs:
         working-directory: /tmp/barefootjs-reference
       - run: bun run --filter @barefootjs/client build
         working-directory: /tmp/barefootjs-reference
-      - run: bun scripts/compare-upstream.ts /tmp/barefootjs-reference counter reactive-props form toggle nested-elements nested-ternary map-basic map-with-index filter-predicate-props-member child-prop-from-props-object
+      - run: bun scripts/compare-upstream.ts /tmp/barefootjs-reference counter reactive-props form toggle nested-elements nested-ternary map-basic map-with-index filter-predicate-props-member child-prop-from-props-object component-with-jsx-children
       - run: bunx playwright install --with-deps chromium
       - run: docker run -d --name barefootjs-cro-test -p 3100:3000 -v "$PWD:/app" barefootjs-cro raku examples/server.raku
       - run: curl --retry 15 --retry-delay 1 --retry-all-errors -fsS http://127.0.0.1:3100/ > /dev/null || { docker logs barefootjs-cro-test; exit 1; }

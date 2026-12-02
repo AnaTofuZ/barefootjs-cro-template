@@ -4,19 +4,19 @@ use Cro::WebApp::Template;
 use JSON::Fast;
 use BarefootJS::Cro::Expr;
 
-sub render-barefoot(Str:D $template, %props, %manifest, :%registry = {}, :$parentScope, :$mountSlot, :$instanceId, :$isChild = False --> Str) is export {
+sub render-barefoot(Str:D $template, %props, %manifest, :%registry = {}, :$parentScope, :$mountSlot, :$instanceId, :$isChild = False, :$childrenHtml --> Str) is export {
     my $scope = $isChild && $parentScope.defined && $mountSlot.defined
         ?? $parentScope ~ '_' ~ $mountSlot
         !! ($instanceId // %manifest<component> ~ '_' ~ (1..12).map({ ('a'..'z', 0..9).flat.pick }).join);
     my &renderChild = -> $spec, $childProps, $parent {
         my $entry = %registry{$spec<name>} // die "Missing child component {$spec<name>}";
         render-barefoot($entry<template>, $childProps, $entry<manifest>, :%registry,
-            :parentScope($parent.scope), :mountSlot($spec<slotId>), :isChild(True));
+            :parentScope($parent.scope), :mountSlot($spec<slotId>), :isChild(True), childrenHtml => $spec<children>);
     };
     my $model = BarefootJS::Cro::Expr.new(
         data => %props, expressions => (%manifest<expressions> // {}),
         children => (%manifest<children> // {}), childRenderer => &renderChild,
-        :$scope, :$parentScope, :$mountSlot, :$isChild, propsJson => to-json(%props));
+        :$scope, :$parentScope, :$mountSlot, :$isChild, :$childrenHtml, propsJson => to-json(%props));
     if %manifest<propsObjectName> {
         $model.set(%manifest<propsObjectName>, %props);
     }

@@ -5,7 +5,7 @@ import type {
 } from '@barefootjs/jsx'
 
 type Seed = { name: string; from?: string; value?: string | number | boolean | null; expr?: ParsedExpr }
-type Child = { name: string; slotId: string | null; props: Seed[]; rows: string[] }
+type Child = { name: string; slotId: string | null; props: Seed[]; rows: string[]; children?: string }
 export type CroManifest = { component: string; propsObjectName: string | null; propAliases: Record<string, string>; defaults: Seed[]; locals: Seed[]; signals: Seed[]; memos: Seed[]; expressions: Record<string, { ast: ParsedExpr; rows: string[] }>; children: Record<string, Child> }
 
 const html = (s: string) => s.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;')
@@ -128,7 +128,7 @@ export class CroTemplateAdapter extends BaseAdapter {
       case 'loop': return this.renderLoop(node)
       case 'fragment': return this.renderChildren(node.children)
       case 'component': return this.renderComponent(node)
-      case 'slot': return '<.children>'
+      case 'slot': return '<&HTML-AND-JAVASCRIPT(.bf.childrenHtml)>'
       default: throw new Error(`Cro adapter: unsupported node ${node.type}`)
     }
   }
@@ -164,6 +164,7 @@ export class CroTemplateAdapter extends BaseAdapter {
 
   renderExpression(expr: IRExpression): string {
     if (expr.clientOnly || expr.expr === 'null' || expr.expr === 'undefined') return ''
+    if (expr.expr.trim() === 'children' || (this.propsObjectName && expr.expr.trim() === `${this.propsObjectName}.children`)) return '<&HTML-AND-JAVASCRIPT(.bf.childrenHtml)>'
     if (/^'[^'\\]*'$/.test(expr.expr)) return html(expr.expr.slice(1, -1))
     if (/^"(?:[^"\\]|\\.)*"$/.test(expr.expr)) return html(JSON.parse(expr.expr))
     let value: string
@@ -219,7 +220,12 @@ export class CroTemplateAdapter extends BaseAdapter {
   }
 
   renderComponent(comp: IRComponent): string {
-    if (comp.children.length) throw new Error(`Cro adapter: children passed to ${comp.name} are not supported yet`)
+    const staticChild = (node: IRNode): boolean => {
+      if (node.type === 'text') return true
+      if (node.type === 'fragment') return node.children.every(staticChild)
+      return node.type === 'element' && node.attrs.every(a => a.value.kind === 'literal' || a.value.kind === 'boolean-attr') && node.children.every(staticChild)
+    }
+    if (comp.children.some(child => !staticChild(child))) throw new Error(`Cro adapter: dynamic children passed to ${comp.name} are not supported yet`)
     const props = comp.props.filter(p => !p.clientOnly && !/^on[A-Z]/.test(p.name)).map(p => {
       if (p.value.kind === 'literal') return { name: p.name, value: p.value.value }
       if (p.value.kind === 'boolean-shorthand') return { name: p.name, value: true }
@@ -227,7 +233,7 @@ export class CroTemplateAdapter extends BaseAdapter {
       throw new Error(`Cro adapter: unsupported ${p.value.kind} child prop`)
     })
     const id = `c${Object.keys(this.manifest.children).length}`
-    this.manifest.children[id] = { name: comp.name, slotId: comp.slotId, props, rows: [...this.rows] }
+    this.manifest.children[id] = { name: comp.name, slotId: comp.slotId, props, rows: [...this.rows], ...(comp.children.length ? { children: this.renderChildren(comp.children) } : {}) }
     return `<&HTML-AND-JAVASCRIPT(.bf.child('${id}'${this.rows.map(row => `, $${this.rowRefs.get(row) ?? row}`).join('')}))>`
   }
   renderScopeMarker(_instanceIdExpr: string): string { return 'bf-s="<.bfScope>" <&HTML-AND-JAVASCRIPT(.bf.rootAttrs)>' }

@@ -9,9 +9,15 @@ has $.parentScope;
 has $.mountSlot;
 has $.isChild;
 has $.propsJson;
+has $.childrenHtml;
 
 method values { %!data }
 method set(Str $name, $value) { %!data{$name} = $value }
+method childrenHtml {
+    return $!childrenHtml if $!childrenHtml.defined;
+    return '' unless %!data<children>.defined;
+    %!data<children>.Str.trans(['&', '<', '>', '"'] => ['&amp;', '&lt;', '&gt;', '&quot;']);
+}
 
 method rootAttrs {
     return 'bf-r=""' ~ ($!propsJson eq '{}' ?? '' !! ' bf-p="' ~ escape-attr($!propsJson) ~ '"') unless $!isChild;
@@ -30,6 +36,7 @@ method child(Str $id, *@rows) {
             ?? %!data{$prop<from>}
             !! (($prop<expr>:exists) ?? self.evaluate($prop<expr>, %scope) !! $prop<value>);
     }
+    %props<children> = $spec<children> if $spec<children>:exists;
     &!childRenderer($spec, %props, self);
 }
 
