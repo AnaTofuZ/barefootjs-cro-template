@@ -15,7 +15,7 @@ test('counter emits Cro markup and matching hydration markers', () => {
   expect(template).toContain('bf-s="<.bfScope>" <&HTML-AND-JAVASCRIPT(.bf.rootAttrs)>')
   expect(template).toContain('<!--bf:s0--><.count><!--/-->')
   expect(template).toContain('<script type="module" src="/Counter.client.js"></script>')
-  expect(adapter.manifest).toEqual({ component: 'Counter', propsObjectName: null, propAliases: {}, restProps: [], defaults: [{ name: 'initial', value: 0 }], locals: [], signals: [{ name: 'count', from: 'initial' }], memos: [], expressions: {}, attributes: {}, children: {} })
+  expect(adapter.manifest).toEqual({ component: 'Counter', propsObjectName: null, propAliases: {}, restProps: [], defaults: [{ name: 'initial', value: 0 }], locals: [], signals: [{ name: 'count', from: 'initial' }], memos: [], expressions: {}, attributes: {}, rawTexts: {}, sorts: {}, children: {} })
 })
 
 test('arithmetic expressions are evaluated in Raku', () => {
@@ -47,7 +47,7 @@ test('template attributes retain static and escaped dynamic parts', () => {
   const source = 'export function Label({ name }: { name: string }) { return <p title={`Hello ${name}`}>{name}</p> }'
   const result = compileJSX(source, 'Label.tsx', { adapter })
   expect(result.errors).toEqual([])
-  expect(result.files.find(f => f.type === 'markedTemplate')!.content).toContain('title="<.bf.string(\'e0\')>"')
+  expect(result.files.find(f => f.type === 'markedTemplate')!.content).toContain('title="<&HTML-AND-JAVASCRIPT(.bf.attr(\'e0\'))>"')
   expect(adapter.manifest.expressions.e0.ast.kind).toBe('template-literal')
 })
 

@@ -5,6 +5,8 @@ use Cro::WebApp::Template::Repository;
 has %.data;
 has %.expressions;
 has %.attributes;
+has %.rawTexts;
+has %.sorts;
 has %.children;
 has &.childRenderer;
 has $.scope;
@@ -67,14 +69,9 @@ method eval(Str $id, *@rows) {
     self.evaluate(%entry<ast>, %scope);
 }
 
-method string(Str $id, *@rows) {
-    my $value = self.eval($id, |@rows);
-    return '' unless $value.defined;
-    return $value ?? 'true' !! 'false' if $value ~~ Bool;
-    return $value.Str;
-}
-
 method present(Str $id, *@rows) { self.eval($id, |@rows).defined }
+
+method attr(Str $id, *@rows) { escape-attr(js-string(self.eval($id, |@rows))) }
 
 method html(Str $id, *@rows) {
     my $value = self.eval($id, |@rows);
@@ -83,9 +80,38 @@ method html(Str $id, *@rows) {
     $value.Str.trans(['&', '<', '>', '"'] => ['&amp;', '&lt;', '&gt;', '&quot;']);
 }
 
+method text(Str $id, *@rows) {
+    my $value = self.eval($id, |@rows);
+    return '' unless $value.defined && $value !~~ Bool;
+    escape-attr($value);
+}
+
 method indexed(Str $id, *@rows) {
     my $items = self.eval($id, |@rows);
     return $items.list.kv.map(-> $index, $value { { index => $index, value => $value } }).Array;
+}
+
+method sortValues($items, $comparator, %scope = {}) {
+    die 'Sort comparator must be an arrow' unless $comparator<kind> eq 'arrow' && $comparator<params>.elems == 2;
+    my ($leftName, $rightName) = $comparator<params>.list;
+    $items.list.sort(-> $left, $right {
+        my %rowScope = %scope;
+        %rowScope{$leftName} = $left;
+        %rowScope{$rightName} = $right;
+        my $score = self.evaluate($comparator<body>, %rowScope);
+        $score ~~ Order ?? $score !! $score.Numeric <=> 0;
+    }).Array;
+}
+
+method sorted(Str $id, *@rows) {
+    my $spec = %!sorts{$id} // die "Missing sort $id";
+    my %scope;
+    for $spec<rows>.list.kv -> $index, $name { %scope{$name} = @rows[$index] }
+    self.sortValues(self.evaluate($spec<array>, %scope), $spec<comparator>, %scope);
+}
+
+method indexedSorted(Str $id, *@rows) {
+    self.sorted($id, |@rows).list.kv.map(-> $index, $value { { index => $index, value => $value } }).Array;
 }
 
 method attrs(Str $id, *@rows) {
@@ -147,6 +173,40 @@ method attrs(Str $id, *@rows) {
         }
     }
     @output.join(' ');
+}
+
+method rawText(Str $id, *@rows) {
+    my $spec = %!rawTexts{$id} // die "Missing raw text $id";
+    my %scope;
+    for $spec<rows>.list.kv -> $index, $name { %scope{$name} = @rows[$index] }
+    my $source = $spec<parts>.map(-> $part {
+        if $part<text>:exists {
+            $part<text>;
+        } else {
+            my $value = self.evaluate($part<ast>, %scope);
+            !$value.defined ?? '' !! ($value ~~ Bool ?? ($value ?? 'true' !! 'false') !! $value.Str);
+        }
+    }).join;
+    my @chars = $source.comb;
+    my @output;
+    for @chars.kv -> $index, $char {
+        my $next = @chars[$index + 1] // '';
+        my $code = $next.chars ?? $next.ord !! 0;
+        my $letter = (65 <= $code <= 90) || (97 <= $code <= 122);
+        my $rewrite = ($char eq '<' && ($letter || $next eq '/' || $next eq '!' || $next eq '?'))
+            || ($char eq '&' && ($letter || $next eq '#'));
+        if $rewrite {
+            my $slashes = 0;
+            while $slashes < @output.elems && @output[@output.elems - $slashes - 1] eq '\\' { $slashes++ }
+            @output.pop if $slashes % 2;
+            @output.push($spec<tag> eq 'style'
+                ?? ($char eq '<' ?? '\\3c ' !! '\\26 ')
+                !! ($char eq '<' ?? '\\u003c' !! '\\u0026'));
+        } else {
+            @output.push($char);
+        }
+    }
+    @output.join;
 }
 
 method evaluate($node, %scope = {}) {
@@ -228,8 +288,24 @@ method evaluate($node, %scope = {}) {
         when 'template-literal' {
             return $node<parts>.map({ $_<type> eq 'string' ?? $_<value> !! self.evaluate($_<expr>, %scope).Str }).join;
         }
+        when 'array-method' {
+            my $object = self.evaluate($node<object>, %scope);
+            my @args = $node<args>.map({ self.evaluate($_, %scope) });
+            given $node<method> {
+                when 'join' { return $object.list.map({ js-string($_) }).join(@args.elems ?? js-string(@args[0]) !! ',') }
+                default { die "Unsupported array method {$node<method>}" }
+            }
+        }
         when 'call' {
             my $callee = $node<callee>;
+            if $callee<kind> eq 'member' && ($callee<property> eq 'sort' || $callee<property> eq 'toSorted') && $node<args>.elems == 1 {
+                return self.sortValues(self.evaluate($callee<object>, %scope), $node<args>[0], %scope);
+            }
+            if $callee<kind> eq 'member' && $callee<property> eq 'localeCompare' && $node<args>.elems >= 1 {
+                my $left = self.evaluate($callee<object>, %scope);
+                my $right = self.evaluate($node<args>[0], %scope);
+                return (js-string($left) cmp js-string($right)).Int;
+            }
             if $callee<kind> eq 'arrow' && $callee<params>.elems == 0 && $node<args>.elems == 0 {
                 return self.evaluate($callee<body>, %scope);
             }
@@ -247,6 +323,13 @@ sub js-truthy($value) {
     return False unless $value.defined;
     return True if $value ~~ Positional || $value ~~ Associative;
     return so $value;
+}
+
+sub js-string($value) {
+    return '' unless $value.defined;
+    return $value ?? 'true' !! 'false' if $value ~~ Bool;
+    return $value.list.map({ js-string($_) }).join(',') if $value ~~ Positional;
+    $value.Str;
 }
 
 sub escape-attr($value) {

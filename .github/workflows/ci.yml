@@ -41,6 +41,21 @@ jobs:
           loop-param-named-props-spread-child spread-open-bag-hono-renamed-keys
           spread-open-bag-attr-names spread-closed-rest-literal-case-alias
           spread-closed-rest-boolean-case-keys
+          raw-text-host-style-script raw-text-split-boundary raw-text-style-script-escape
+          raw-text-style-script-static raw-text-host-textarea-leading-newline
+          raw-text-backslash-escape raw-text-backslash-escape-static
+          raw-text-brace-delimiter-script raw-text-brace-delimiter-style
+          raw-text-split-boundary-static raw-text-split-boundary-reactive
+          raw-text-host-dynamic raw-text-host-reactive raw-text-host-annotation-xml
+          raw-text-host-svg-style raw-text-foreign-content raw-text-foreign-content-reactive
+          textarea-row-breakout textarea-row-breakout-composite textarea-value-ssr
+          raw-text-brace-delimiter-script-type raw-text-brace-delimiter-script-type-expression
+          raw-text-brace-delimiter-script-type-non-ascii raw-text-host-annotation-xml-encodings
+          raw-text-host-annotation-xml-svg raw-text-backslash-reactive
+          sort-simple filter-sort-chain filter-predicate-modulo array-sort-field-asc
+          array-sort-field-desc array-sort-primitive array-sort-locale array-sort-multikey
+          array-sort-ternary sort-opaque-comparator sort-opaque-comparator-client
+          array-sort-self array-sort-fnref
       - run: bunx playwright install --with-deps chromium
       - run: docker run -d --name barefootjs-cro-test -p 3100:3000 -v "$PWD:/app" barefootjs-cro raku examples/server.raku
       - run: curl --retry 15 --retry-delay 1 --retry-all-errors -fsS http://127.0.0.1:3100/ > /dev/null || { docker logs barefootjs-cro-test; exit 1; }

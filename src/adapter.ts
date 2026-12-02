@@ -7,7 +7,8 @@ import type {
 
 type Seed = { name: string; from?: string; value?: string | number | boolean | null; expr?: ParsedExpr }
 type Child = { name: string; slotId: string | null; props: Seed[]; rows: string[]; deriveScope: boolean; children?: string }
-export type CroManifest = { component: string; propsObjectName: string | null; propAliases: Record<string, string>; restProps: { name: string; exclude: string[] }[]; defaults: Seed[]; locals: Seed[]; signals: Seed[]; memos: Seed[]; expressions: Record<string, { ast: ParsedExpr; rows: string[] }>; attributes: Record<string, { rows: string[]; entries: { name: string; value: AttrValue; skipUndefined?: boolean }[] }>; children: Record<string, Child> }
+type RawText = { tag: 'style' | 'script'; rows: string[]; parts: ({ text: string } | { ast: ParsedExpr })[] }
+export type CroManifest = { component: string; propsObjectName: string | null; propAliases: Record<string, string>; restProps: { name: string; exclude: string[] }[]; defaults: Seed[]; locals: Seed[]; signals: Seed[]; memos: Seed[]; expressions: Record<string, { ast: ParsedExpr; rows: string[] }>; attributes: Record<string, { rows: string[]; entries: { name: string; value: AttrValue; skipUndefined?: boolean }[] }>; rawTexts: Record<string, RawText>; sorts: Record<string, { array: ParsedExpr; comparator: ParsedExpr; rows: string[] }>; children: Record<string, Child> }
 
 const html = (s: string) => s.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'])
@@ -17,7 +18,7 @@ export class CroTemplateAdapter extends BaseAdapter {
   name = 'cro-template'
   extension = '.crotmp'
   templatesPerComponent = true
-  manifest: CroManifest = { component: '', propsObjectName: null, propAliases: {}, restProps: [], defaults: [], locals: [], signals: [], memos: [], expressions: {}, attributes: {}, children: {} }
+  manifest: CroManifest = { component: '', propsObjectName: null, propAliases: {}, restProps: [], defaults: [], locals: [], signals: [], memos: [], expressions: {}, attributes: {}, rawTexts: {}, sorts: {}, children: {} }
   manifests: Record<string, CroManifest> = {}
   private props = new Set<string>()
   private propsObjectName: string | null = null
@@ -26,6 +27,7 @@ export class CroTemplateAdapter extends BaseAdapter {
   private rowRefs = new Map<string, string>()
   private slotRows = new Set<string>()
   private reactiveLoopDepth = 0
+  private rcdataDepth = 0
 
   generate(ir: ComponentIR, options: AdapterGenerateOptions = {}): AdapterOutput {
     this.props = new Set(ir.metadata.propsParams.map(p => p.name))
@@ -35,6 +37,7 @@ export class CroTemplateAdapter extends BaseAdapter {
     this.rowRefs.clear()
     this.slotRows.clear()
     this.reactiveLoopDepth = 0
+    this.rcdataDepth = 0
     if (ir.metadata.memos.some(m => !m.bodyExpr)) throw new Error('Cro adapter: memo without an expression body is not supported yet')
     this.manifest = {
       component: ir.metadata.componentName,
@@ -47,6 +50,8 @@ export class CroTemplateAdapter extends BaseAdapter {
       memos: ir.metadata.memos.map(m => this.seed(m.name, m.bodyExpr!)),
       expressions: {},
       attributes: {},
+      rawTexts: {},
+      sorts: {},
       children: {},
     }
     const body = this.renderNode(ir.root)
@@ -63,6 +68,7 @@ export class CroTemplateAdapter extends BaseAdapter {
   private seed(name: string, expression: string, parsed?: ParsedExpr): Seed {
     const source = expression.trim()
     if (this.props.has(source)) return { name, from: source }
+    if (parsed?.kind === 'literal') return { name, value: parsed.value as Seed['value'] }
     if (/^(?:-?\d+(?:\.\d+)?|true|false|null|"(?:[^"\\]|\\.)*"|'[^']*')$/.test(source)) {
       return { name, value: source.startsWith("'") ? source.slice(1, -1) : JSON.parse(source) }
     }
@@ -110,8 +116,7 @@ export class CroTemplateAdapter extends BaseAdapter {
     return parts.map(part => {
       if (part.type === 'string') return html(part.value)
       if (part.type === 'expression') {
-        try { return this.ref(part.expr) }
-        catch { return `<${this.register(part.expr, part.parsed)}>` }
+        return `<&HTML-AND-JAVASCRIPT(${this.register(part.expr, part.parsed).replace('.bf.eval(', '.bf.attr(')})>`
       }
       if (part.type === 'ternary') {
         let test: string
@@ -124,7 +129,7 @@ export class CroTemplateAdapter extends BaseAdapter {
         object: { kind: 'object-literal', raw: '', properties: Object.entries(part.cases).map(([key, value]) => ({ kind: 'prop', key, shorthand: false, value: { kind: 'literal', value, literalType: 'string' } })) },
         index: parseExpression(part.key),
       }
-      return `<${this.registerAst(ast)}>`
+      return `<&HTML-AND-JAVASCRIPT(${this.registerAst(ast).replace('.bf.eval(', '.bf.attr(')})>`
     }).join('')
   }
 
@@ -143,7 +148,6 @@ export class CroTemplateAdapter extends BaseAdapter {
   }
 
   renderElement(element: IRElement): string {
-    if (element.rawTextHost || element.rawTextContent) throw new Error('Cro adapter: raw text elements are not supported yet')
     const attrs: string[] = []
     if (element.attrs.some(attr => attr.value.kind === 'spread' || attr.restExpandedKey)) {
       const id = `a${Object.keys(this.manifest.attributes).length}`
@@ -162,7 +166,7 @@ export class CroTemplateAdapter extends BaseAdapter {
             attrs.push(`<?{ ${evalCall} }>${name}</?>`)
             break
           }
-          attrs.push(`<?{ ${evalCall.replace('.bf.eval(', '.bf.present(')} }>${name}="<${evalCall.replace('.bf.eval(', '.bf.string(')}>"</?>`)
+          attrs.push(`<?{ ${evalCall.replace('.bf.eval(', '.bf.present(')} }>${name}="<&HTML-AND-JAVASCRIPT(${evalCall.replace('.bf.eval(', '.bf.attr(')})>"</?>`)
           break
         }
         default: throw new Error(`Cro adapter: unsupported ${attr.value.kind} attribute`)
@@ -172,16 +176,34 @@ export class CroTemplateAdapter extends BaseAdapter {
     if (element.slotId) attrs.push(this.renderSlotMarker(element.slotId))
     if (element.keyAttr?.value) attrs.push(`${element.keyAttr.name}="${this.ref(element.keyAttr.value)}"`)
     const start = `<${element.tag}${attrs.length ? ' ' + attrs.join(' ') : ''}>`
-    return voidTags.has(element.tag) ? start : `${start}${this.renderChildren(element.children)}</${element.tag}>`
+    if (voidTags.has(element.tag)) return start
+    if (element.rawTextContent) {
+      const id = `r${Object.keys(this.manifest.rawTexts).length}`
+      const parts = element.rawTextContent.map(part => {
+        if (part.type === 'text') return { text: part.value }
+        if (part.clientOnly) return { text: '' }
+        const ast = part.parsed ?? parseExpression(part.expr)
+        if (ast.kind === 'unsupported') throw new Error(`Cro adapter: unsupported raw text expression ${part.expr}`)
+        return { ast }
+      })
+      this.manifest.rawTexts[id] = { tag: element.tag as 'style' | 'script', rows: [...this.rows], parts }
+      return `${start}<&HTML-AND-JAVASCRIPT(.bf.rawText('${id}'${this.rows.map(row => `, ${this.rowArg(row)}`).join('')}))></${element.tag}>`
+    }
+    if (element.rawTextHost && (element.tag === 'textarea' || element.tag === 'title')) this.rcdataDepth++
+    const children = this.renderChildren(element.children)
+    if (element.rawTextHost && (element.tag === 'textarea' || element.tag === 'title')) this.rcdataDepth--
+    return `${start}${children}</${element.tag}>`
   }
 
   renderExpression(expr: IRExpression): string {
-    if (expr.clientOnly || expr.expr === 'null' || expr.expr === 'undefined') return ''
+    if (expr.clientOnly) return expr.slotId ? `<!--bf:${expr.slotId}--><!--/-->` : ''
+    if (expr.expr === 'null' || expr.expr === 'undefined') return ''
     if (expr.expr.trim() === 'children' || (this.propsObjectName && expr.expr.trim() === `${this.propsObjectName}.children`)) return '<&HTML-AND-JAVASCRIPT(.bf.childrenHtml)>'
     if (/^'[^'\\]*'$/.test(expr.expr)) return html(expr.expr.slice(1, -1))
     if (/^"(?:[^"\\]|\\.)*"$/.test(expr.expr)) return html(JSON.parse(expr.expr))
     let value: string
-    if (/\bchildren\b/.test(expr.expr)) value = `<&HTML-AND-JAVASCRIPT(${this.register(expr.expr, expr.parsed).replace('.bf.eval(', '.bf.html(')})>`
+    if (this.rcdataDepth) value = `<&HTML-AND-JAVASCRIPT(${this.register(expr.expr, expr.parsed).replace('.bf.eval(', '.bf.text(')})>`
+    else if (/\bchildren\b/.test(expr.expr)) value = `<&HTML-AND-JAVASCRIPT(${this.register(expr.expr, expr.parsed).replace('.bf.eval(', '.bf.html(')})>`
     else {
       try { value = this.ref(expr.expr) }
       catch { value = `<${this.register(expr.expr, expr.parsed)}>` }
@@ -206,6 +228,13 @@ export class CroTemplateAdapter extends BaseAdapter {
     let source: string
     try { source = this.ref(loop.array) }
     catch { source = `<${this.register(loop.array, loop.arrayParsed)}>` }
+    if (loop.sortComparator) {
+      const id = `s${Object.keys(this.manifest.sorts).length}`
+      const array = loop.arrayParsed ?? parseExpression(loop.array)
+      if (array.kind === 'unsupported') throw new Error(`Cro adapter: unsupported sorted array ${loop.array}`)
+      this.manifest.sorts[id] = { array, comparator: loop.sortComparator.arrow, rows: [...this.rows] }
+      source = `<.bf.sorted('${id}'${this.rows.map(row => `, ${this.rowArg(row)}`).join('')})>`
+    }
     const outerRows = [...this.rows]
     const entry = `_bfRow${this.rows.length}`
     const oldParam = this.rowRefs.get(loop.param)
@@ -213,7 +242,9 @@ export class CroTemplateAdapter extends BaseAdapter {
     const oldSlotParam = this.slotRows.delete(loop.param)
     const oldSlotIndex = loop.index ? this.slotRows.delete(loop.index) : false
     if (loop.index) {
-      source = `<${this.register(loop.array, loop.arrayParsed).replace('.bf.eval(', '.bf.indexed(')}>`
+      source = loop.sortComparator
+        ? source.replace('.bf.sorted(', '.bf.indexedSorted(')
+        : `<${this.register(loop.array, loop.arrayParsed).replace('.bf.eval(', '.bf.indexed(')}>`
       this.rowRefs.set(loop.param, `${entry}.value`)
       this.rowRefs.set(loop.index, `${entry}.index`)
       this.rows.push(loop.param, loop.index)
