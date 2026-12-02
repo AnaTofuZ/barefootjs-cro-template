@@ -24,7 +24,23 @@ jobs:
         working-directory: /tmp/barefootjs-reference
       - run: bun run --filter @barefootjs/client build
         working-directory: /tmp/barefootjs-reference
-      - run: bun scripts/compare-upstream.ts /tmp/barefootjs-reference counter reactive-props form toggle nested-elements nested-ternary map-basic map-with-index filter-predicate-props-member child-prop-from-props-object component-with-jsx-children
+      - run: >-
+          bun scripts/compare-upstream.ts /tmp/barefootjs-reference
+          counter reactive-props form toggle nested-elements nested-ternary map-basic map-with-index
+          filter-predicate-props-member child-prop-from-props-object component-with-jsx-children
+          loop-row-child-children-attrs loop-row-child-children-fn-scope-array
+          loop-row-child-children-nested-shapes children-nullish-fallback
+          children-chained-nullish-fallback-escaped children-forwarded-into-child-prop-plain
+          children-forwarded-into-child-prop-seed component-spread-props-then-explicit
+          component-spread-explicit-then-props component-spread-props-in-loop-row component-spread-rest
+          spread-open-bag-literal-case-alias spread-closed-rest-repeated
+          child-undeclared-prop-whole-props-spread props-object-body-rest-spread
+          component-rest-spread-in-loop-row component-prop-undefined-literal-spread
+          component-spread-forwarded-absent jsx-spread-reactive
+          open-body-rest-spread-child-omits-keys rest-spread-explicit-before-closed-rest
+          loop-param-named-props-spread-child spread-open-bag-hono-renamed-keys
+          spread-open-bag-attr-names spread-closed-rest-literal-case-alias
+          spread-closed-rest-boolean-case-keys
       - run: bunx playwright install --with-deps chromium
       - run: docker run -d --name barefootjs-cro-test -p 3100:3000 -v "$PWD:/app" barefootjs-cro raku examples/server.raku
       - run: curl --retry 15 --retry-delay 1 --retry-all-errors -fsS http://127.0.0.1:3100/ > /dev/null || { docker logs barefootjs-cro-test; exit 1; }

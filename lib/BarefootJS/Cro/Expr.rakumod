@@ -1,7 +1,10 @@
 unit class BarefootJS::Cro::Expr;
 
+use Cro::WebApp::Template::Repository;
+
 has %.data;
 has %.expressions;
+has %.attributes;
 has %.children;
 has &.childRenderer;
 has $.scope;
@@ -21,9 +24,10 @@ method childrenHtml {
 
 method rootAttrs {
     return 'bf-r=""' ~ ($!propsJson eq '{}' ?? '' !! ' bf-p="' ~ escape-attr($!propsJson) ~ '"') unless $!isChild;
-    return $!mountSlot.defined
+    my $markers = $!mountSlot.defined
         ?? 'bf-h="' ~ escape-attr($!parentScope) ~ '" bf-m="' ~ escape-attr($!mountSlot) ~ '"'
         !! '';
+    return $markers ~ (%!data<key>.defined ?? ' data-key="' ~ escape-attr(%!data<key>) ~ '"' !! '');
 }
 
 method child(Str $id, *@rows) {
@@ -32,12 +36,28 @@ method child(Str $id, *@rows) {
     for $spec<rows>.list.kv -> $index, $name { %scope{$name} = @rows[$index] }
     my %props;
     for $spec<props>.list -> $prop {
-        %props{$prop<name>} = ($prop<from>:exists)
+        my $value = ($prop<from>:exists)
             ?? %!data{$prop<from>}
             !! (($prop<expr>:exists) ?? self.evaluate($prop<expr>, %scope) !! $prop<value>);
+        if $prop<name> eq '...' {
+            if $value.defined {
+                die 'Component prop spread must be an object' unless $value ~~ Associative;
+                for $value.kv -> $name, $item { %props{$name} = $item }
+            }
+        } else {
+            %props{$prop<name>} = $value;
+        }
     }
-    %props<children> = $spec<children> if $spec<children>:exists;
-    &!childRenderer($spec, %props, self);
+    my $childrenHtml;
+    if $spec<children>:exists {
+        my %context = %!data;
+        %context<bf> = self;
+        %context<bfScope> = $!scope;
+        for %scope.kv -> $name, $value { %context{$name} = $value }
+        $childrenHtml = parse-template($spec<children>).render(%context);
+        %props<children> = $childrenHtml;
+    }
+    &!childRenderer($spec, %props, self, $childrenHtml);
 }
 
 method eval(Str $id, *@rows) {
@@ -56,9 +76,77 @@ method string(Str $id, *@rows) {
 
 method present(Str $id, *@rows) { self.eval($id, |@rows).defined }
 
+method html(Str $id, *@rows) {
+    my $value = self.eval($id, |@rows);
+    return '' unless $value.defined;
+    return $!childrenHtml if $!childrenHtml.defined && $value ~~ Str && $value eq $!childrenHtml;
+    $value.Str.trans(['&', '<', '>', '"'] => ['&amp;', '&lt;', '&gt;', '&quot;']);
+}
+
 method indexed(Str $id, *@rows) {
     my $items = self.eval($id, |@rows);
     return $items.list.kv.map(-> $index, $value { { index => $index, value => $value } }).Array;
+}
+
+method attrs(Str $id, *@rows) {
+    my $spec = %!attributes{$id} // die "Missing attributes $id";
+    my %scope;
+    for $spec<rows>.list.kv -> $index, $name { %scope{$name} = @rows[$index] }
+    my %values;
+    my %spreadNames = className => 'class', htmlFor => 'for', crossOrigin => 'crossorigin', httpEquiv => 'http-equiv', itemProp => 'itemprop', fetchPriority => 'fetchpriority', noModule => 'nomodule', formAction => 'formaction';
+    my &put = -> $name, $item {
+        for %values.keys.grep({ $name.lc eq 'hidden' ?? $_ eq $name !! $_.lc eq $name.lc }) -> $old { %values{$old}:delete }
+        %values{$name} = $item;
+    };
+    for $spec<entries>.list -> $entry {
+        my $name = $entry<name>;
+        my $value = $entry<value>;
+        if $value<kind> eq 'spread' {
+            my $bag = self.evaluate($value<parsed>, %scope);
+            next unless $bag.defined;
+            die 'Element attribute spread must be an object' unless $bag ~~ Associative;
+            for $bag.kv -> $key, $item {
+                my $attr = %spreadNames{$key} // $key;
+                &put($attr, $item);
+            }
+        } elsif $value<kind> eq 'literal' {
+            &put($name, $value<value>);
+        } elsif $value<kind> eq 'boolean-attr' || $value<kind> eq 'boolean-shorthand' {
+            &put($name, True);
+        } elsif $value<kind> eq 'expression' {
+            my $result = self.evaluate($value<parsed>, %scope);
+            next if !$result.defined && $entry<skipUndefined>;
+            &put($name, $result);
+        } elsif $value<kind> eq 'template' {
+            my @parts;
+            for $value<parts>.list -> $part {
+                given $part<type> {
+                    when 'string' { @parts.push($part<value>) }
+                    when 'expression' { @parts.push(self.evaluate($part<parsed>, %scope).Str) }
+                    when 'ternary' { @parts.push(js-truthy(self.evaluate($part<parsedCondition>, %scope)) ?? $part<whenTrue> !! $part<whenFalse>) }
+                    when 'lookup' { @parts.push($part<cases>{self.evaluate($part<parsedKey>, %scope)} // '') }
+                    default { die "Unsupported template attribute part {$part<type>}" }
+                }
+            }
+            &put($name, @parts.join);
+        } else {
+            die "Unsupported attribute kind {$value<kind>}";
+        }
+    }
+    my %boolean = set <allowFullScreen async autoFocus autoPlay checked controls default defer disabled formNoValidate hidden inert loop multiple muted noModule noValidate open playsInline readOnly required reversed selected>;
+    my @output;
+    for %values.kv -> $name, $value {
+        next unless $value.defined;
+        next unless $name ~~ /^ <[A..Za..z_:]> <[A..Za..z0..9_.:\-]>* $/;
+        next if $name eq 'key' || $name.lc.starts-with('on');
+        if %boolean{$name}:exists {
+            @output.push($name) if js-truthy($value);
+        } else {
+            my $text = $value ~~ Bool ?? ($value ?? 'true' !! 'false') !! $value.Str;
+            @output.push($name ~ '="' ~ escape-attr($text) ~ '"');
+        }
+    }
+    @output.join(' ');
 }
 
 method evaluate($node, %scope = {}) {
@@ -162,5 +250,5 @@ sub js-truthy($value) {
 }
 
 sub escape-attr($value) {
-    $value.Str.trans(['&', '"', '<'] => ['&amp;', '&quot;', '&lt;']);
+    $value.Str.trans(['&', '"', '<', '>'] => ['&amp;', '&quot;', '&lt;', '&gt;']);
 }

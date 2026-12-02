@@ -32,6 +32,11 @@ my $evaluator = BarefootJS::Cro::Expr.new(data => { n => 3 }, expressions => {
     e0 => { ast => { kind => 'binary', op => '+', left => { kind => 'identifier', name => 'n' }, right => { kind => 'literal', value => 1 } }, rows => [] },
 });
 is $evaluator.eval('e0'), 4, 'Raku evaluates compiler arithmetic AST';
+my $attr-evaluator = BarefootJS::Cro::Expr.new(
+    data => { bag => { q[x" onmouseover="evil] => 'bad', safe => '<x>' } },
+    attributes => { a0 => { rows => [], entries => [$( { name => '...', value => { kind => 'spread', parsed => { kind => 'identifier', name => 'bag' } } } )] } },
+);
+is $attr-evaluator.attrs('a0'), 'safe="&lt;x&gt;"', 'spread attributes reject invalid names and escape values';
 is-deeply $evaluator.evaluate({ kind => 'array-literal', elements => [{ kind => 'literal', value => 1 }, { kind => 'literal', value => 2 }] }), [1, 2], 'Raku evaluates array seed';
 my %derived = from-json 'examples/generated/Derived.json'.IO.slurp;
 like render-barefoot('examples/generated/Derived.crotmp', {}, %derived), / '<!--bf:s0-->8<!--/-->' /, 'derived signal and expression render through Cro';

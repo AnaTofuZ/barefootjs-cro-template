@@ -9,8 +9,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@barefootjs/jsx": "0.41.4",
     "@barefootjs/client": "0.41.4",
+    "@barefootjs/jsx": "0.41.4",
+    "@barefootjs/shared": "0.41.4",
     "typescript": "^5.9.3"
   },
   "devDependencies": {

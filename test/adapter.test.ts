@@ -15,7 +15,7 @@ test('counter emits Cro markup and matching hydration markers', () => {
   expect(template).toContain('bf-s="<.bfScope>" <&HTML-AND-JAVASCRIPT(.bf.rootAttrs)>')
   expect(template).toContain('<!--bf:s0--><.count><!--/-->')
   expect(template).toContain('<script type="module" src="/Counter.client.js"></script>')
-  expect(adapter.manifest).toEqual({ component: 'Counter', propsObjectName: null, propAliases: {}, defaults: [{ name: 'initial', value: 0 }], locals: [], signals: [{ name: 'count', from: 'initial' }], memos: [], expressions: {}, children: {} })
+  expect(adapter.manifest).toEqual({ component: 'Counter', propsObjectName: null, propAliases: {}, restProps: [], defaults: [{ name: 'initial', value: 0 }], locals: [], signals: [{ name: 'count', from: 'initial' }], memos: [], expressions: {}, attributes: {}, children: {} })
 })
 
 test('arithmetic expressions are evaluated in Raku', () => {
@@ -49,4 +49,17 @@ test('template attributes retain static and escaped dynamic parts', () => {
   expect(result.errors).toEqual([])
   expect(result.files.find(f => f.type === 'markedTemplate')!.content).toContain('title="<.bf.string(\'e0\')>"')
   expect(adapter.manifest.expressions.e0.ast.kind).toBe('template-literal')
+})
+
+test('nested JSX children have distinct component ids and escape source text', () => {
+  const adapter = new CroTemplateAdapter()
+  const source = `function Leaf() { return <b>A &amp; B</b> }
+    function Box(props: { children?: unknown }) { return <div>{props.children}</div> }
+    export function Host() { return <Box><Leaf /></Box> }`
+  const result = compileJSX(source, 'Host.tsx', { adapter })
+  expect(result.errors).toEqual([])
+  expect(adapter.manifests.Host.children.c0.name).toBe('Box')
+  expect(adapter.manifests.Host.children.c1.name).toBe('Leaf')
+  expect(adapter.manifests.Host.children.c0.children).toContain(".bf.child('c1')")
+  expect(result.files.find(f => f.componentName === 'Leaf')?.content).toContain('A &amp; B')
 })

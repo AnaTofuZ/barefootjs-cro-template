@@ -4,17 +4,17 @@ use Cro::WebApp::Template;
 use JSON::Fast;
 use BarefootJS::Cro::Expr;
 
-sub render-barefoot(Str:D $template, %props, %manifest, :%registry = {}, :$parentScope, :$mountSlot, :$instanceId, :$isChild = False, :$childrenHtml --> Str) is export {
-    my $scope = $isChild && $parentScope.defined && $mountSlot.defined
+sub render-barefoot(Str:D $template, %props, %manifest, :%registry = {}, :$parentScope, :$mountSlot, :$instanceId, :$isChild = False, :$deriveScope = True, :$childrenHtml --> Str) is export {
+    my $scope = $isChild && $deriveScope && $parentScope.defined && $mountSlot.defined
         ?? $parentScope ~ '_' ~ $mountSlot
         !! ($instanceId // %manifest<component> ~ '_' ~ (1..12).map({ ('a'..'z', 0..9).flat.pick }).join);
-    my &renderChild = -> $spec, $childProps, $parent {
+    my &renderChild = -> $spec, $childProps, $parent, $childrenHtml {
         my $entry = %registry{$spec<name>} // die "Missing child component {$spec<name>}";
         render-barefoot($entry<template>, $childProps, $entry<manifest>, :%registry,
-            :parentScope($parent.scope), :mountSlot($spec<slotId>), :isChild(True), childrenHtml => $spec<children>);
+            :parentScope($parent.scope), :mountSlot($spec<slotId>), :isChild(True), deriveScope => $spec<deriveScope>, :$childrenHtml);
     };
     my $model = BarefootJS::Cro::Expr.new(
-        data => %props, expressions => (%manifest<expressions> // {}),
+        data => %props, expressions => (%manifest<expressions> // {}), attributes => (%manifest<attributes> // {}),
         children => (%manifest<children> // {}), childRenderer => &renderChild,
         :$scope, :$parentScope, :$mountSlot, :$isChild, :$childrenHtml, propsJson => to-json(%props));
     if %manifest<propsObjectName> {
@@ -22,6 +22,11 @@ sub render-barefoot(Str:D $template, %props, %manifest, :%registry = {}, :$paren
     }
     for (%manifest<propAliases> // {}).kv -> $local, $source {
         $model.set($local, %props{$source}) if %props{$source}:exists;
+    }
+    for (%manifest<restProps> // []).list -> %rest {
+        my %remaining = %props;
+        for %rest<exclude>.list -> $name { %remaining{$name}:delete }
+        $model.set(%rest<name>, %remaining);
     }
     for %manifest<defaults>.list -> %seed {
         next if $model.values{%seed<name>}:exists;
