@@ -74,8 +74,13 @@ method renderMarkup(Str $template, %scope = {}) {
     my %context = %!data;
     %context<bf> = self;
     %context<bfScope> = $!scope;
-    for %scope.kv -> $name, $value { %context{$name} = $value }
-    parse-template($template).render(%context);
+    my $wrapped = $template;
+    for %scope.keys.sort -> $name {
+        die 'Invalid loop row name' unless $name ~~ /^ <[a..zA..Z_]> <[a..zA..Z_0..9]>* $/;
+        %context{"bfMarkupRow_$name"} = [%scope{$name}];
+        $wrapped = '<@.bfMarkupRow_' ~ $name ~ ' : $' ~ $name ~ '>' ~ $wrapped ~ '</@>';
+    }
+    parse-template($wrapped).render(%context);
 }
 
 method provider(Str $id, *@rows) {
