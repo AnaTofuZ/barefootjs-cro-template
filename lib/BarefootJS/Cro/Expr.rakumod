@@ -363,6 +363,44 @@ method evaluate($node, %scope = {}) {
         when 'array-method' {
             my $object = self.evaluate($node<object>, %scope);
             my @args = $node<args>.map({ self.evaluate($_, %scope) });
+            if $object ~~ Str {
+                given $node<method> {
+                    when 'trim' { return $object.trim }
+                    when 'trimStart' { return $object.trim-leading }
+                    when 'trimEnd' { return $object.trim-trailing }
+                    when 'includes' { return $object.contains(js-string(@args[0] // Nil)) }
+                    when 'startsWith' {
+                        my $start = @args.elems > 1 ?? (@args[1].Int, 0).max !! 0;
+                        return $object.substr($start).starts-with(js-string(@args[0] // Nil));
+                    }
+                    when 'endsWith' {
+                        my $end = @args.elems > 1 ?? ((@args[1].Int, 0).max, $object.chars).min !! $object.chars;
+                        return $object.substr(0, $end).ends-with(js-string(@args[0] // Nil));
+                    }
+                    when 'slice' {
+                        my $start = @args.elems ?? @args[0].Int !! 0;
+                        my $end = @args.elems > 1 ?? @args[1].Int !! $object.chars;
+                        $start = ((($start < 0 ?? $object.chars + $start !! $start), 0).max, $object.chars).min;
+                        $end = ((($end < 0 ?? $object.chars + $end !! $end), 0).max, $object.chars).min;
+                        return $object.substr($start, ($end - $start, 0).max);
+                    }
+                    when 'split' {
+                        my $separator = @args.elems ?? js-string(@args[0]) !! Nil;
+                        my @parts = !$separator.defined ?? ($object,) !! $separator eq '' ?? $object.comb !! $object.split($separator);
+                        return @args.elems > 1 ?? @parts.head((@args[1].Int, 0).max).Array !! @parts.Array;
+                    }
+                    when 'replace' { return $object.subst(js-string(@args[0]), js-string(@args[1])) }
+                    when 'replaceAll' { return $object.subst(js-string(@args[0]), js-string(@args[1]), :g) }
+                    when 'repeat' { return $object x @args[0].Int }
+                    when 'padStart' | 'padEnd' {
+                        my $length = @args[0].Int - $object.chars;
+                        my $pad = @args.elems > 1 ?? js-string(@args[1]) !! ' ';
+                        return $object if $length <= 0 || $pad eq '';
+                        my $filler = ($pad x (($length / $pad.chars).ceiling)).substr(0, $length);
+                        return $node<method> eq 'padStart' ?? $filler ~ $object !! $object ~ $filler;
+                    }
+                }
+            }
             given $node<method> {
                 when 'join' { return $object.list.map({ js-string($_) }).join(@args.elems ?? js-string(@args[0]) !! ',') }
                 when 'toUpperCase' { return $object.Str.uc }

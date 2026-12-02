@@ -68,6 +68,9 @@ my $preamble-evaluator = BarefootJS::Cro::Expr.new(
 my @preamble-rows = $preamble-evaluator.preambleRows('p0');
 is @preamble-rows.elems, 1, 'preamble only runs for filtered rows';
 is @preamble-rows[0]<locals><text>, 'ok!', 'preamble declarations read earlier locals';
+my $string-evaluator = BarefootJS::Cro::Expr.new(data => { value => 'a,b,c' });
+is-deeply $string-evaluator.evaluate(from-json('{"kind":"array-method","method":"split","object":{"kind":"identifier","name":"value"},"args":[{"kind":"literal","value":","},{"kind":"literal","value":2}]}')), ['a', 'b'], 'string split honors its limit';
+is $string-evaluator.evaluate(from-json('{"kind":"array-method","method":"startsWith","object":{"kind":"identifier","name":"value"},"args":[{"kind":"literal","value":"b"},{"kind":"literal","value":2}]}')), True, 'startsWith honors its position';
 my %list = from-json 'examples/generated/List.json'.IO.slurp;
 like render-barefoot('examples/generated/List.crotmp', from-json('{"items":[{"id":"a","price":5}]}'), %list), / '<li data-key="a"><!--bf:s0-->10<!--/--></li>' /, 'row expression reads scoped data';
 my %nested = from-json 'examples/generated/Nested.json'.IO.slurp;
