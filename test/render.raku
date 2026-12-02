@@ -108,7 +108,7 @@ my $plain-prop-evaluator = BarefootJS::Cro::Expr.new(
     expressions => { e0 => { ast => { kind => 'member', object => { kind => 'identifier', name => 'props' }, property => 'header' }, rows => [] } },
 );
 is $plain-prop-evaluator.text('e0'), '&lt;script&gt;bad&lt;/script&gt;', 'ordinary prop remains escaped';
-is $plain-prop-evaluator.renderMarkup('<i><$x></i>', { x => '<unsafe>' }), '<i>&lt;unsafe&gt;</i>', 'standalone JSX prop markup binds and escapes its loop row';
+is $plain-prop-evaluator.renderMarkup('<i><$x>/<.x></i>', { x => '<unsafe>' }), '<i>&lt;unsafe&gt;/&lt;unsafe&gt;</i>', 'standalone JSX prop markup exposes both row bindings and context';
 spurt '/tmp/barefoot-attr-conditional.crotmp', '<div class="<?.ready>on</?><!>off</!>"></div>';
 is render-template('/tmp/barefoot-attr-conditional.crotmp', { ready => True }), '<div class="on"></div>', 'Cro conditional works inside an attribute';
 done-testing;

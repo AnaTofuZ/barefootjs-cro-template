@@ -77,6 +77,7 @@ method renderMarkup(Str $template, %scope = {}) {
     my $wrapped = $template;
     for %scope.keys.sort -> $name {
         die 'Invalid loop row name' unless $name ~~ /^ <[a..zA..Z_]> <[a..zA..Z_0..9]>* $/;
+        %context{$name} = %scope{$name};
         %context{"bfMarkupRow_$name"} = [%scope{$name}];
         $wrapped = '<@.bfMarkupRow_' ~ $name ~ ' : $' ~ $name ~ '>' ~ $wrapped ~ '</@>';
     }
