@@ -1,37 +1,53 @@
 import { BaseAdapter, parseExpression } from '@barefootjs/jsx'
 import type {
   AdapterGenerateOptions, AdapterOutput, ComponentIR, IRNode, IRElement,
-  IRExpression, IRConditional, IRLoop, IRComponent, ParsedExpr,
+  IRExpression, IRConditional, IRLoop, IRComponent, IRTemplatePart, ParsedExpr,
 } from '@barefootjs/jsx'
 
 type Seed = { name: string; from?: string; value?: string | number | boolean | null; expr?: ParsedExpr }
-export type CroManifest = { component: string; defaults: Seed[]; signals: Seed[]; expressions: Record<string, { ast: ParsedExpr; rows: string[] }> }
+type Child = { name: string; slotId: string | null; props: Seed[]; rows: string[] }
+export type CroManifest = { component: string; propsObjectName: string | null; propAliases: Record<string, string>; defaults: Seed[]; locals: Seed[]; signals: Seed[]; memos: Seed[]; expressions: Record<string, { ast: ParsedExpr; rows: string[] }>; children: Record<string, Child> }
 
 const html = (s: string) => s.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;')
 const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'])
+const booleanAttrs = new Set(['allowFullScreen', 'async', 'autoFocus', 'autoPlay', 'checked', 'controls', 'default', 'defer', 'disabled', 'formNoValidate', 'hidden', 'inert', 'loop', 'multiple', 'muted', 'noModule', 'noValidate', 'open', 'playsInline', 'readOnly', 'required', 'reversed', 'selected'])
 
 export class CroTemplateAdapter extends BaseAdapter {
   name = 'cro-template'
   extension = '.crotmp'
-  manifest: CroManifest = { component: '', defaults: [], signals: [], expressions: {} }
+  templatesPerComponent = true
+  manifest: CroManifest = { component: '', propsObjectName: null, propAliases: {}, defaults: [], locals: [], signals: [], memos: [], expressions: {}, children: {} }
+  manifests: Record<string, CroManifest> = {}
   private props = new Set<string>()
+  private propsObjectName: string | null = null
   private signals = new Set<string>()
   private rows: string[] = []
+  private rowRefs = new Map<string, string>()
+  private reactiveLoopDepth = 0
 
   generate(ir: ComponentIR, options: AdapterGenerateOptions = {}): AdapterOutput {
     this.props = new Set(ir.metadata.propsParams.map(p => p.name))
-    this.signals = new Set(ir.metadata.signals.map(s => s.getter))
+    this.propsObjectName = ir.metadata.propsObjectName
+    this.signals = new Set([...ir.metadata.signals.map(s => s.getter), ...ir.metadata.memos.map(m => m.name)])
     this.rows = []
+    this.rowRefs.clear()
+    this.reactiveLoopDepth = 0
+    if (ir.metadata.memos.some(m => !m.bodyExpr)) throw new Error('Cro adapter: memo without an expression body is not supported yet')
     this.manifest = {
       component: ir.metadata.componentName,
+      propsObjectName: ir.metadata.propsObjectName,
+      propAliases: Object.fromEntries(ir.metadata.propsParams.filter(p => p.sourceName && p.sourceName !== p.name).map(p => [p.name, p.sourceName!])),
       defaults: ir.metadata.propsParams.filter(p => p.defaultValue !== undefined).map(p => this.seed(p.name, p.defaultValue!)),
+      locals: ir.metadata.localConstants.filter(c => c.value && !c.isJsx && !c.reassigned && !/^\s*(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/.test(c.value)).map(c => this.seed(c.name, c.value!, c.parsed)),
       signals: ir.metadata.signals.map(s => this.seed(s.getter, s.initialValue)),
+      memos: ir.metadata.memos.map(m => this.seed(m.name, m.bodyExpr!)),
       expressions: {},
+      children: {},
     }
-    if (ir.metadata.memos.length) throw new Error('Cro adapter: createMemo is not supported yet')
     const body = this.renderNode(ir.root)
     const scripts = options.skipScriptRegistration ? '' : (options.scriptAssets ?? []).map(src => `<script type="module" src="${html(src)}"></script>`).join('')
     const template = body + scripts
+    this.manifests[ir.metadata.componentName] = this.manifest
     return {
       template,
       extension: this.extension,
@@ -39,13 +55,13 @@ export class CroTemplateAdapter extends BaseAdapter {
     }
   }
 
-  private seed(name: string, expression: string): Seed {
+  private seed(name: string, expression: string, parsed?: ParsedExpr): Seed {
     const source = expression.trim()
     if (this.props.has(source)) return { name, from: source }
     if (/^(?:-?\d+(?:\.\d+)?|true|false|null|"(?:[^"\\]|\\.)*"|'[^']*')$/.test(source)) {
       return { name, value: source.startsWith("'") ? source.slice(1, -1) : JSON.parse(source) }
     }
-    const expr = parseExpression(source)
+    const expr = parsed ?? parseExpression(source)
     if (expr.kind === 'unsupported') throw new Error(`Cro adapter: unsupported initial value ${source}`)
     return { name, expr }
   }
@@ -53,19 +69,24 @@ export class CroTemplateAdapter extends BaseAdapter {
   private register(source: string, parsed?: ParsedExpr): string {
     const ast = parsed ?? parseExpression(source)
     if (ast.kind === 'unsupported') throw new Error(`Cro adapter: unsupported expression ${source}`)
+    return this.registerAst(ast)
+  }
+
+  private registerAst(ast: ParsedExpr): string {
     const id = `e${Object.keys(this.manifest.expressions).length}`
     this.manifest.expressions[id] = { ast, rows: [...this.rows] }
-    return `.bf.eval('${id}'${this.rows.map(row => `, $${row}`).join('')})`
+    return `.bf.eval('${id}'${this.rows.map(row => `, $${this.rowRefs.get(row) ?? row}`).join('')})`
   }
 
   private ref(source: string): string {
-    let s = source.trim().replace(/^props\./, '')
+    let s = source.trim()
+    if (this.propsObjectName && s.startsWith(`${this.propsObjectName}.`)) s = s.slice(this.propsObjectName.length + 1)
     const getter = s.match(/^([A-Za-z_$][\w$]*)\(\)$/)
     if (getter && this.signals.has(getter[1])) s = getter[1]
     const parts = s.split('.')
-    if (this.rows.includes(s)) return `<$${s}>`
+    if (this.rows.includes(s)) return `<$${this.rowRefs.get(s) ?? s}>`
     if (parts.length === 1 && (this.props.has(s) || this.signals.has(s))) return `<.${s}>`
-    if (this.rows.includes(parts[0]) && parts.length > 1 && parts.every(p => /^[A-Za-z_][\w-]*$/.test(p))) return `<$${parts.join('.')}>`
+    if (this.rows.includes(parts[0]) && parts.length > 1 && parts.every(p => /^[A-Za-z_][\w-]*$/.test(p))) return `<$${this.rowRefs.get(parts[0]) ?? parts[0]}.${parts.slice(1).join('.')}>`
     if (this.props.has(parts[0]) && parts.length > 1 && parts.every(p => /^[A-Za-z_][\w-]*$/.test(p))) return `<.${parts.join('.')}>`
     throw new Error(`Cro adapter: unsupported expression ${source}`)
   }
@@ -74,6 +95,28 @@ export class CroTemplateAdapter extends BaseAdapter {
     const negated = source.trim().startsWith('!')
     const ref = this.ref(negated ? source.trim().slice(1) : source)
     return `${negated ? '!' : '?'}${ref.slice(1, -1)}`
+  }
+
+  private templateParts(parts: IRTemplatePart[]): string {
+    return parts.map(part => {
+      if (part.type === 'string') return html(part.value)
+      if (part.type === 'expression') {
+        try { return this.ref(part.expr) }
+        catch { return `<${this.register(part.expr, part.parsed)}>` }
+      }
+      if (part.type === 'ternary') {
+        let test: string
+        try { test = this.condition(part.condition) }
+        catch { test = `?{ ${this.register(part.condition, part.parsedCondition)} }` }
+        return `<${test}>${html(part.whenTrue)}</${test[0]}><!>${html(part.whenFalse)}</!>`
+      }
+      const ast: ParsedExpr = {
+        kind: 'index-access',
+        object: { kind: 'object-literal', raw: '', properties: Object.entries(part.cases).map(([key, value]) => ({ kind: 'prop', key, shorthand: false, value: { kind: 'literal', value, literalType: 'string' } })) },
+        index: parseExpression(part.key),
+      }
+      return `<${this.registerAst(ast)}>`
+    }).join('')
   }
 
   renderNode(node: IRNode): string {
@@ -99,11 +142,14 @@ export class CroTemplateAdapter extends BaseAdapter {
       switch (attr.value.kind) {
         case 'literal': attrs.push(`${name}="${html(attr.value.value)}"`); break
         case 'boolean-attr': attrs.push(name); break
+        case 'template': attrs.push(`${name}="${this.templateParts(attr.value.parts)}"`); break
         case 'expression': {
-          let value: string
-          try { value = this.ref(attr.value.expr) }
-          catch { value = `<${this.register(attr.value.expr, attr.value.parsed)}>` }
-          attrs.push(`${name}="${value}"`)
+          const evalCall = this.register(attr.value.expr, attr.value.parsed)
+          if (booleanAttrs.has(name)) {
+            attrs.push(`<?{ ${evalCall} }>${name}</?>`)
+            break
+          }
+          attrs.push(`<?{ ${evalCall.replace('.bf.eval(', '.bf.present(')} }>${name}="<${evalCall.replace('.bf.eval(', '.bf.string(')}>"</?>`)
           break
         }
         default: throw new Error(`Cro adapter: unsupported ${attr.value.kind} attribute`)
@@ -123,7 +169,7 @@ export class CroTemplateAdapter extends BaseAdapter {
     let value: string
     try { value = this.ref(expr.expr) }
     catch { value = `<${this.register(expr.expr, expr.parsed)}>` }
-    return expr.reactive && expr.slotId ? `<!--bf:${expr.slotId}-->${value}<!--/-->` : value
+    return (expr.reactive || this.reactiveLoopDepth > 0) && expr.slotId ? `<!--bf:${expr.slotId}-->${value}<!--/-->` : value
   }
 
   renderConditional(cond: IRConditional): string {
@@ -139,18 +185,52 @@ export class CroTemplateAdapter extends BaseAdapter {
   }
 
   renderLoop(loop: IRLoop): string {
-    if (loop.method || loop.index || loop.preamble) throw new Error('Cro adapter: this loop form is not supported yet')
+    if (loop.method || loop.preamble) throw new Error('Cro adapter: this loop form is not supported yet')
     let source: string
     try { source = this.ref(loop.array) }
     catch { source = `<${this.register(loop.array, loop.arrayParsed)}>` }
-    this.rows.push(loop.param)
-    const body = this.renderChildren(loop.children)
-    this.rows.pop()
-    return `<!--bf-loop:${loop.markerId}--><@${source.slice(1, -1)} : $${loop.param}>${body}</@><!--bf-/loop:${loop.markerId}-->`
+    const outerRows = [...this.rows]
+    const entry = `_bfRow${this.rows.length}`
+    const oldParam = this.rowRefs.get(loop.param)
+    const oldIndex = loop.index ? this.rowRefs.get(loop.index) : undefined
+    if (loop.index) {
+      source = `<${this.register(loop.array, loop.arrayParsed).replace('.bf.eval(', '.bf.indexed(')}>`
+      this.rowRefs.set(loop.param, `${entry}.value`)
+      this.rowRefs.set(loop.index, `${entry}.index`)
+      this.rows.push(loop.param, loop.index)
+    } else {
+      this.rows.push(loop.param)
+    }
+    if (!loop.isStaticArray) this.reactiveLoopDepth++
+    let body = this.renderChildren(loop.children)
+    if (!loop.isStaticArray) this.reactiveLoopDepth--
+    if (loop.filterPredicate) {
+      const id = `e${Object.keys(this.manifest.expressions).length}`
+      this.manifest.expressions[id] = { ast: loop.filterPredicate.predicate ?? parseExpression(loop.filterPredicate.raw), rows: [...outerRows, loop.filterPredicate.param] }
+      const args = [...outerRows.map(row => `$${this.rowRefs.get(row) ?? row}`), `$${loop.index ? `${entry}.value` : loop.param}`]
+      body = `<?{ .bf.eval('${id}'${args.map(arg => `, ${arg}`).join('')}) }>${body}</?>`
+    }
+    this.rows.splice(loop.index ? -2 : -1)
+    if (loop.index) {
+      if (oldParam) this.rowRefs.set(loop.param, oldParam); else this.rowRefs.delete(loop.param)
+      if (oldIndex) this.rowRefs.set(loop.index, oldIndex); else this.rowRefs.delete(loop.index)
+    }
+    return `<!--bf-loop:${loop.markerId}--><@${source.slice(1, -1)} : $${loop.index ? entry : loop.param}>${body}</@><!--bf-/loop:${loop.markerId}-->`
   }
 
-  renderComponent(comp: IRComponent): string { throw new Error(`Cro adapter: nested component ${comp.name} is not supported yet`) }
-  renderScopeMarker(_instanceIdExpr: string): string { return 'bf-s="<.bfScope>" bf-r bf-p="<.bfProps>"' }
+  renderComponent(comp: IRComponent): string {
+    if (comp.children.length) throw new Error(`Cro adapter: children passed to ${comp.name} are not supported yet`)
+    const props = comp.props.filter(p => !p.clientOnly && !/^on[A-Z]/.test(p.name)).map(p => {
+      if (p.value.kind === 'literal') return { name: p.name, value: p.value.value }
+      if (p.value.kind === 'boolean-shorthand') return { name: p.name, value: true }
+      if (p.value.kind === 'expression') return this.seed(p.name, p.value.expr)
+      throw new Error(`Cro adapter: unsupported ${p.value.kind} child prop`)
+    })
+    const id = `c${Object.keys(this.manifest.children).length}`
+    this.manifest.children[id] = { name: comp.name, slotId: comp.slotId, props, rows: [...this.rows] }
+    return `<&HTML-AND-JAVASCRIPT(.bf.child('${id}'${this.rows.map(row => `, $${this.rowRefs.get(row) ?? row}`).join('')}))>`
+  }
+  renderScopeMarker(_instanceIdExpr: string): string { return 'bf-s="<.bfScope>" <&HTML-AND-JAVASCRIPT(.bf.rootAttrs)>' }
   renderSlotMarker(slotId: string): string { return `bf="${slotId}"` }
   renderCondMarker(condId: string): string { return `bf-c="${condId}"` }
 }

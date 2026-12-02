@@ -8,7 +8,7 @@ use Cro::WebApp::Template;
 my %manifest = from-json 'examples/generated/Counter.json'.IO.slurp;
 my $html = render-barefoot 'examples/generated/Counter.crotmp', { initial => 3 }, %manifest;
 like $html, / '<!--bf:s0-->3<!--/-->' /, 'signal starts from prop';
-like $html, / 'bf-r bf-p=' /, 'root hydration props are present';
+like $html, / 'bf-r="" bf-p=' /, 'root hydration props are present';
 like $html, / 'src="/Counter.client.js"' /, 'client script is registered';
 like render-barefoot('examples/generated/Counter.crotmp', {}, %manifest), / '<!--bf:s0-->0<!--/-->' /, 'default applies';
 like render-barefoot('examples/generated/Counter.crotmp', { initial => '<script>' }, %manifest), / '<!--bf:s0-->&lt;script&gt;<!--/-->' /, 'Cro escapes prop text';
@@ -35,4 +35,16 @@ is $evaluator.eval('e0'), 4, 'Raku evaluates compiler arithmetic AST';
 is-deeply $evaluator.evaluate({ kind => 'array-literal', elements => [{ kind => 'literal', value => 1 }, { kind => 'literal', value => 2 }] }), [1, 2], 'Raku evaluates array seed';
 my %derived = from-json 'examples/generated/Derived.json'.IO.slurp;
 like render-barefoot('examples/generated/Derived.crotmp', {}, %derived), / '<!--bf:s0-->8<!--/-->' /, 'derived signal and expression render through Cro';
+is $evaluator.evaluate({ kind => 'template-literal', parts => [
+    { type => 'string', value => 'Hello ' },
+    { type => 'expression', expr => { kind => 'identifier', name => 'n' } },
+] }), 'Hello 3', 'Raku evaluates template literal';
+my %list = from-json 'examples/generated/List.json'.IO.slurp;
+like render-barefoot('examples/generated/List.crotmp', from-json('{"items":[{"id":"a","price":5}]}'), %list), / '<li data-key="a"><!--bf:s0-->10<!--/--></li>' /, 'row expression reads scoped data';
+my %nested = from-json 'examples/generated/Nested.json'.IO.slurp;
+my %registry = Child => { template => 'examples/generated/Child.crotmp', manifest => %nested<Child> };
+my $parent = render-barefoot('examples/generated/Parent.crotmp', { name => 'Ada' }, %nested<Parent>, :%registry);
+like $parent, / '<span' .* 'bf-h=' .* 'bf-m="s0"' .* '>Ada' /, 'nested child receives parent scope and prop';
+spurt '/tmp/barefoot-attr-conditional.crotmp', '<div class="<?.ready>on</?><!>off</!>"></div>';
+is render-template('/tmp/barefoot-attr-conditional.crotmp', { ready => True }), '<div class="on"></div>', 'Cro conditional works inside an attribute';
 done-testing;

@@ -2,15 +2,56 @@ unit class BarefootJS::Cro::Expr;
 
 has %.data;
 has %.expressions;
+has %.children;
+has &.childRenderer;
+has $.scope;
+has $.parentScope;
+has $.mountSlot;
+has $.isChild;
+has $.propsJson;
 
 method values { %!data }
 method set(Str $name, $value) { %!data{$name} = $value }
+
+method rootAttrs {
+    return 'bf-r=""' ~ ($!propsJson eq '{}' ?? '' !! ' bf-p="' ~ escape-attr($!propsJson) ~ '"') unless $!isChild;
+    return $!mountSlot.defined
+        ?? 'bf-h="' ~ escape-attr($!parentScope) ~ '" bf-m="' ~ escape-attr($!mountSlot) ~ '"'
+        !! '';
+}
+
+method child(Str $id, *@rows) {
+    my $spec = %!children{$id} // die "Missing child $id";
+    my %scope;
+    for $spec<rows>.list.kv -> $index, $name { %scope{$name} = @rows[$index] }
+    my %props;
+    for $spec<props>.list -> $prop {
+        %props{$prop<name>} = ($prop<from>:exists)
+            ?? %!data{$prop<from>}
+            !! (($prop<expr>:exists) ?? self.evaluate($prop<expr>, %scope) !! $prop<value>);
+    }
+    &!childRenderer($spec, %props, self);
+}
 
 method eval(Str $id, *@rows) {
     my %entry = %!expressions{$id};
     my %scope;
     for %entry<rows>.list.kv -> $index, $name { %scope{$name} = @rows[$index] }
     self.evaluate(%entry<ast>, %scope);
+}
+
+method string(Str $id, *@rows) {
+    my $value = self.eval($id, |@rows);
+    return '' unless $value.defined;
+    return $value ?? 'true' !! 'false' if $value ~~ Bool;
+    return $value.Str;
+}
+
+method present(Str $id, *@rows) { self.eval($id, |@rows).defined }
+
+method indexed(Str $id, *@rows) {
+    my $items = self.eval($id, |@rows);
+    return $items.list.kv.map(-> $index, $value { { index => $index, value => $value } }).Array;
 }
 
 method evaluate($node, %scope = {}) {
@@ -43,7 +84,8 @@ method evaluate($node, %scope = {}) {
             my %value;
             for $node<properties>.list -> $property {
                 if $property<kind> eq 'spread' {
-                    %value{self.evaluate($property<value>, %scope).Hash.keys} = self.evaluate($property<value>, %scope).Hash.values;
+                    my %spread = self.evaluate($property<expr>, %scope).Hash;
+                    for %spread.kv -> $key, $item { %value{$key} = $item }
                 } else {
                     %value{$property<key>} = self.evaluate($property<value>, %scope);
                 }
@@ -93,6 +135,9 @@ method evaluate($node, %scope = {}) {
         }
         when 'call' {
             my $callee = $node<callee>;
+            if $callee<kind> eq 'arrow' && $callee<params>.elems == 0 && $node<args>.elems == 0 {
+                return self.evaluate($callee<body>, %scope);
+            }
             if $callee<kind> eq 'identifier' && $node<args>.elems == 0 {
                 return %scope{$callee<name>} if %scope{$callee<name>}:exists;
                 return %!data{$callee<name>} if %!data{$callee<name>}:exists;
@@ -107,4 +152,8 @@ sub js-truthy($value) {
     return False unless $value.defined;
     return True if $value ~~ Positional || $value ~~ Associative;
     return so $value;
+}
+
+sub escape-attr($value) {
+    $value.Str.trans(['&', '"', '<'] => ['&amp;', '&quot;', '&lt;']);
 }

@@ -1,6 +1,6 @@
 # BarefootJS Cro::WebApp::Template adapter
 
-An experimental BarefootJS `TemplateAdapter` that emits `.crotmp` files and the normal BarefootJS client bundle. The companion Raku module supplies prop defaults, initial signal values, a scope ID and serialized hydration props before calling Cro's `render-template`.
+An experimental BarefootJS `TemplateAdapter` that emits `.crotmp` files and the normal BarefootJS client bundle. The companion Raku module evaluates initial props, local constants, signals and memos, then calls Cro's `render-template`. Server rendering runs entirely in Raku.
 
 ```sh
 bun install
@@ -12,4 +12,10 @@ docker run --rm -p 3000:3000 -v "$PWD:/app" barefootjs-cro raku examples/server.
 
 In a Cro route, pass the generated template and JSON manifest to `render-barefoot`, or pass the result to Cro's `content 'text/html', ...`. The example build bundles the BarefootJS runtime into `examples/generated/public/Counter.client.js`; the example server serves it as `/Counter.client.js`.
 
-Current support: literal and prop-seeded signal defaults, text and simple property reads, simple truthy conditionals, `.map()` over a prop array, ordinary HTML attributes, and hydration markers. Unsupported IR or expression forms fail during compilation. Nested components, spreads, memos, advanced expressions, raw text hosts, and streaming need further work before this can be treated as a general purpose adapter. See [BarefootJS custom adapter guide](https://github.com/piconic-ai/barefootjs/blob/main/docs/core/adapters/custom-adapter.md) and [Cro template syntax](https://cro.raku.org/docs/reference/cro-webapp-template-syntax).
+Current support includes nested components with props, expression-based child props, local constants, initial memos, conditional branches, template attributes, boolean attributes, `.map()` with an index, and simple `.filter().map()` chains. CI compares initial HTML against ten official BarefootJS fixtures in Linux Docker, then checks browser hydration for the example counter.
+
+This is not yet equivalent to the official Mojo/ERB adapters. JSX children passed to components, spread props, callback-based expressions, advanced loop forms and raw-text hosts remain unsupported. The conformance comparison checks initial HTML only; interaction coverage is limited to the example counter. Unsupported compiler expressions fail explicitly; some accepted expressions can still fail during Raku rendering.
+
+To run the pinned upstream comparison locally, install dependencies in a checkout of BarefootJS at `f922d2fafb13b5632fbcea923d0992d9467ed316`, build `@barefootjs/client`, build this repository's Docker image, then run `bun scripts/compare-upstream.ts PATH_TO_BAREFOOTJS FIXTURE_ID...`.
+
+See the [BarefootJS custom adapter guide](https://github.com/piconic-ai/barefootjs/blob/main/docs/core/adapters/custom-adapter.md) and [Cro template syntax](https://cro.raku.org/docs/reference/cro-webapp-template-syntax).
