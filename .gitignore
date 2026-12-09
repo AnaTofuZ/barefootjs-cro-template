@@ -1,4 +1,5 @@
 node_modules/
 examples/generated/
+e2e/server-page/generated/
 **/.precomp/
 test-results/

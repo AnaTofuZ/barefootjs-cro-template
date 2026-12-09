@@ -14,7 +14,7 @@ type Child = { name: string; slotId: string | null; props: Seed[]; rows: string[
 const ROW_FRAME = '_bfScopeRow'
 type RawText = { tag: 'style' | 'script'; rows: string[]; parts: ({ text: string } | { ast: ParsedExpr })[] }
 type Preamble = { array: ParsedExpr; rows: string[]; param: string; index: string | null; bindings: NonNullable<IRLoop['paramBindings']>; declarations: { name: string; valueParsed: ParsedExpr }[]; filter?: { param: string; predicate: ParsedExpr }; sort?: ParsedExpr; chainOrder?: string; iterationShape?: string; objectIteration?: string }
-export type CroManifest = { component: string; propsObjectName: string | null; propAliases: Record<string, string>; restProps: { name: string; exclude: string[] }[]; defaults: Seed[]; locals: Seed[]; signals: Seed[]; memos: Seed[]; contextDefaults: Record<string, ParsedExpr>; expressions: Record<string, { ast: ParsedExpr; rows: string[] }>; attributes: Record<string, { rows: string[]; entries: { name: string; value: AttrValue; skipUndefined?: boolean }[] }>; rawTexts: Record<string, RawText>; sorts: Record<string, { array: ParsedExpr; comparator: ParsedExpr; rows: string[] }>; preambles: Record<string, Preamble>; providers: Record<string, { contextName: string; value: ParsedExpr; rows: string[]; children: string }>; children: Record<string, Child> }
+export type CroManifest = { isClientComponent: boolean; component: string; propsObjectName: string | null; propAliases: Record<string, string>; restProps: { name: string; exclude: string[] }[]; defaults: Seed[]; locals: Seed[]; signals: Seed[]; memos: Seed[]; contextDefaults: Record<string, ParsedExpr>; expressions: Record<string, { ast: ParsedExpr; rows: string[] }>; attributes: Record<string, { rows: string[]; entries: { name: string; value: AttrValue; skipUndefined?: boolean }[] }>; rawTexts: Record<string, RawText>; sorts: Record<string, { array: ParsedExpr; comparator: ParsedExpr; rows: string[] }>; preambles: Record<string, Preamble>; providers: Record<string, { contextName: string; value: ParsedExpr; rows: string[]; children: string }>; children: Record<string, Child> }
 
 const html = (s: string) => s.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'])
@@ -23,8 +23,10 @@ const booleanAttrs = new Set(['allowFullScreen', 'async', 'autoFocus', 'autoPlay
 export class CroTemplateAdapter extends BaseAdapter {
   name = 'cro-template'
   extension = '.crotmp'
+  // The compiler reads this capability from the adapter object.
+  serverComponentsStayOnServer = true
   templatesPerComponent = true
-  manifest: CroManifest = { component: '', propsObjectName: null, propAliases: {}, restProps: [], defaults: [], locals: [], signals: [], memos: [], contextDefaults: {}, expressions: {}, attributes: {}, rawTexts: {}, sorts: {}, preambles: {}, providers: {}, children: {} }
+  manifest: CroManifest = { isClientComponent: false, component: '', propsObjectName: null, propAliases: {}, restProps: [], defaults: [], locals: [], signals: [], memos: [], contextDefaults: {}, expressions: {}, attributes: {}, rawTexts: {}, sorts: {}, preambles: {}, providers: {}, children: {} }
   manifests: Record<string, CroManifest> = {}
   private props = new Set<string>()
   private propsObjectName: string | null = null
@@ -51,6 +53,7 @@ export class CroTemplateAdapter extends BaseAdapter {
       contextDefaults[constant.name] = constant.parsed.args[0]
     }
     this.manifest = {
+      isClientComponent: !!ir.metadata.isClientComponent,
       component: ir.metadata.componentName,
       propsObjectName: ir.metadata.propsObjectName,
       propAliases: Object.fromEntries(ir.metadata.propsParams.filter(p => p.sourceName && p.sourceName !== p.name).map(p => [p.name, p.sourceName!])),
@@ -69,7 +72,7 @@ export class CroTemplateAdapter extends BaseAdapter {
       children: {},
     }
     const body = this.renderNode(ir.root)
-    const scripts = options.skipScriptRegistration ? '' : (options.scriptAssets ?? []).map(src => `<script type="module" src="${html(src)}"></script>`).join('')
+    const scripts = !this.manifest.isClientComponent || options.skipScriptRegistration ? '' : (options.scriptAssets ?? []).map(src => `<script type="module" src="${html(src)}"></script>`).join('')
     const template = body + scripts
     this.manifests[ir.metadata.componentName] = this.manifest
     return {
@@ -154,8 +157,8 @@ export class CroTemplateAdapter extends BaseAdapter {
       case 'expression': return this.renderExpression(node)
       case 'conditional': return this.renderConditional(node)
       case 'loop': return this.renderLoop(node)
-      case 'fragment': return this.renderChildren(node.children)
-      case 'component': return this.renderComponent(node)
+      case 'fragment': return this.withScopeComment(node, this.renderChildren(node.children))
+      case 'component': return this.withScopeComment(node, this.renderComponent(node))
       case 'slot': return '<&HTML-AND-JAVASCRIPT(.bf.childrenHtml)>'
       case 'provider': return this.renderProvider(node)
       case 'if-statement': return this.renderIfStatement(node)
@@ -347,6 +350,10 @@ export class CroTemplateAdapter extends BaseAdapter {
 
   // Detached templates receive logical row names as context fields. The
   // enclosing template's loop entry variables exist only at the call site.
+  private withScopeComment(node: Extract<IRNode, { type: 'fragment' | 'component' }>, body: string): string {
+    return node.needsScopeComment ? `<&HTML-AND-JAVASCRIPT(.bf.scopeComment)>${body}<!--bf-/scope:<.bfScope>-->` : body
+  }
+
   private renderMarkup(nodes: IRNode[]): string {
     const previous = this.slotRows
     this.slotRows = new Set(this.rows)

@@ -6,8 +6,11 @@ use Cro::WebApp::Template;
 use JSON::Fast;
 use BarefootJS::Cro::Expr;
 
-sub render-instance(Str:D $template, %props, %manifest, %used, :$position = { kind => 'root', unit => { kind => 'document' }, path => '' }, :%registry = {}, :%contexts = {}, :%htmlProps = {}, :$parentScope, :$mountSlot, :$instanceId, :$isChild = False, :$deriveScope = True, :$childrenHtml --> Str) is export {
-    my $adopts = $position<kind> eq 'child' && $deriveScope && $mountSlot.defined;
+sub render-instance(Str:D $template, %props, %manifest, %used, :$position = { kind => 'root', unit => { kind => 'document' }, path => '' }, :%registry = {}, :%contexts = {}, :%htmlProps = {}, :$parentScope, :$mountSlot, :$instanceId, :$isChild = False, :$fromServer = False, :$linked = False, :$deriveScope = True, :$childrenHtml --> Str) is export {
+    my $client = %manifest<isClientComponent> // True;
+    my $island = $client && $fromServer;
+    my $root = $client && (!$isChild || $island);
+    my $adopts = !$island && $position<kind> eq 'child' && (!$client || $deriveScope) && $mountSlot.defined;
     my $scope = $adopts ?? $position<parent> !! ($instanceId // mintScopeId(%used, %manifest<component>, $position));
     my $prefix = $adopts ?? $position<row> !! '';
     my &renderChild = -> $spec, $childProps, $parent, $childrenHtml, $childHtmlProps, @keys {
@@ -16,7 +19,7 @@ sub render-instance(Str:D $template, %props, %manifest, %used, :$position = { ki
             parent => ($slot.defined ?? $scope ~ '_' ~ $slot !! $scope), row => rowPath($prefix, |@keys);
         my $entry = %registry{$spec<name>} // die "Missing child component {$spec<name>}";
         render-instance($entry<template>, $childProps, $entry<manifest>, %used, :%position, :%registry, contexts => $parent.contextValues, htmlProps => $childHtmlProps,
-            :parentScope($parent.scope), :mountSlot($spec<slotId>), :isChild(True), deriveScope => $spec<deriveScope>, :$childrenHtml);
+            :parentScope($parent.scope), :mountSlot($spec<slotId>), :isChild(True), fromServer => !$client, linked => ($client || $linked), deriveScope => $spec<deriveScope>, :$childrenHtml);
     };
     for (%manifest<propAliases> // {}).kv -> $local, $source {
         %htmlProps{$local} = True if %htmlProps{$source}:exists;
@@ -26,11 +29,19 @@ sub render-instance(Str:D $template, %props, %manifest, %used, :$position = { ki
             %htmlProps{%rest<name> ~ '.' ~ $name} = True unless $name eq any(%rest<exclude>.list);
         }
     }
-    my $json = to-json(%props, :sorted-keys);
+    my $json = '';
+    if $root {
+        my %payload = %props;
+        if $island {
+            %payload<key>:delete;
+            %payload = island-props(%payload);
+        }
+        $json = to-json(%payload, :sorted-keys) if %payload || $island;
+    }
     my $model = BarefootJS::Cro::Expr.new(
         data => %props, expressions => (%manifest<expressions> // {}), attributes => (%manifest<attributes> // {}), rawTexts => (%manifest<rawTexts> // {}), sorts => (%manifest<sorts> // {}), preambles => (%manifest<preambles> // {}), providers => (%manifest<providers> // {}), contexts => %contexts, contextDefaults => (%manifest<contextDefaults> // {}),
         children => (%manifest<children> // {}), htmlProps => %htmlProps, propsObjectName => (%manifest<propsObjectName> // ''), childRenderer => &renderChild,
-        :$scope, :$parentScope, :$mountSlot, :$isChild, :$childrenHtml, propsJson => $json);
+        :$scope, :$parentScope, :$mountSlot, :$isChild, :$root, hostLink => ($linked && !$island && $mountSlot.defined), :$childrenHtml, propsJson => $json);
     if %manifest<propsObjectName> {
         $model.set(%manifest<propsObjectName>, %props);
     }

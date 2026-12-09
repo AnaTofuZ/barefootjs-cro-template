@@ -16,6 +16,18 @@ sub spread-keys($object) {
     $object ~~ LiteralObject ?? $object.property-order.list !! $object.keys.sort;
 }
 
+# Preserve markup identity through spreads, aliases and nested data structures.
+role RenderedMarkup { }
+
+sub island-props($value) is export {
+    return Any if $value ~~ RenderedMarkup;
+    if $value ~~ Associative {
+        return $value.pairs.grep({ .value !~~ RenderedMarkup }).map({ .key => island-props(.value) }).Hash;
+    }
+    return $value.map({ island-props($_) }).Array if $value ~~ Positional;
+    $value;
+}
+
 has %.data;
 has %.expressions;
 has %.attributes;
@@ -33,6 +45,8 @@ has $.scope;
 has $.parentScope;
 has $.mountSlot;
 has $.isChild;
+has $.root;
+has $.hostLink;
 has $.propsJson;
 has $.childrenHtml;
 
@@ -41,16 +55,28 @@ method contextValues { %!contexts }
 method set(Str $name, $value) { %!data{$name} = $value }
 method childrenHtml {
     return $!childrenHtml if $!childrenHtml.defined;
+    return %!data<children>.Str if %!data<children> ~~ RenderedMarkup;
     return '' unless %!data<children>.defined;
     %!data<children>.Str.trans(['&', '<', '>', '"'] => ['&amp;', '&lt;', '&gt;', '&quot;']);
 }
 
 method rootAttrs {
-    return 'bf-r=""' ~ ($!propsJson eq '{}' ?? '' !! ' bf-p="' ~ escape-attr($!propsJson) ~ '"') unless $!isChild;
-    my $markers = $!mountSlot.defined
-        ?? 'bf-h="' ~ escape-attr($!parentScope) ~ '" bf-m="' ~ escape-attr($!mountSlot) ~ '"'
-        !! '';
-    return $markers ~ (%!data<key>.defined ?? ' data-key="' ~ escape-attr(%!data<key>) ~ '"' !! '');
+    my @attrs;
+    if $!root {
+        @attrs.push('bf-r=""');
+        @attrs.push('bf-p="' ~ escape-attr($!propsJson) ~ '"') if $!propsJson.chars;
+    }
+    if $!hostLink {
+        @attrs.push('bf-h="' ~ escape-attr($!parentScope) ~ '"', 'bf-m="' ~ escape-attr($!mountSlot) ~ '"');
+    }
+    @attrs.push('data-key="' ~ escape-attr(%!data<key>) ~ '"') if $!isChild && %!data<key>.defined;
+    @attrs.join(' ');
+}
+
+method scopeComment {
+    my $link = $!hostLink ?? "|h=$!parentScope|m=$!mountSlot" !! '';
+    my $props = $!propsJson.chars ?? '|' ~ $!propsJson.trans(['<', '>'] => ['\\u003c', '\\u003e']) !! '';
+    '<!--bf-scope:' ~ $!scope ~ $link ~ $props ~ '-->';
 }
 
 method child(Str $id, *@rows) {
@@ -58,11 +84,10 @@ method child(Str $id, *@rows) {
     my %scope;
     for $spec<rows>.list.kv -> $index, $name { %scope{$name} = @rows[$index] }
     my %props;
-    my %htmlProps;
     my $childrenHtml;
     for $spec<props>.list -> $prop {
         my $value = ($prop<markup>:exists)
-            ?? self.renderMarkup($prop<markup>, %scope)
+            ?? (self.renderMarkup($prop<markup>, %scope) but RenderedMarkup)
             !! (($prop<from>:exists)
             ?? %!data{$prop<from>}
             !! (($prop<expr>:exists) ?? self.evaluate($prop<expr>, %scope) !! $prop<value>));
@@ -72,17 +97,13 @@ method child(Str $id, *@rows) {
                 for $value.kv -> $name, $item { %props{$name} = $item }
             }
         } else {
-            %props{$prop<name>} = $value;
             my $source = $prop<from> // ($prop<expr>:exists ?? self.htmlPropName($prop<expr>) !! '');
-            my $isMarkup = $prop<markup>:exists;
-            $isMarkup = True if %!htmlProps{$source}:exists;
-            %htmlProps{$prop<name>} = True if $isMarkup;
-            $childrenHtml = $value if $prop<name> eq 'children' && $isMarkup;
+            %props{$prop<name>} = $source ne '' && (%!htmlProps{$source}:exists) && $value ~~ Str && $value !~~ RenderedMarkup
+                ?? ($value but RenderedMarkup) !! $value;
         }
     }
     if $spec<children>:exists {
-        $childrenHtml = self.renderMarkup($spec<children>, %scope);
-        %props<children> = $childrenHtml;
+        %props<children> = (self.renderMarkup($spec<children>, %scope) but RenderedMarkup);
     }
     my @keys;
     for ($spec<rowPath> // []).list.kv -> $depth, $step {
@@ -91,6 +112,8 @@ method child(Str $id, *@rows) {
             ?? self.evaluate($step<keyParsed>, $frame<scope>)
             !! ($step<index>.defined ?? $frame<index> !! $frame<ordinal>));
     }
+    my %htmlProps = %props.pairs.grep({ .value ~~ RenderedMarkup }).map({ .key => True });
+    $childrenHtml = %props<children> if %htmlProps<children>:exists;
     &!childRenderer($spec, %props, self, $childrenHtml, %htmlProps, @keys);
 }
 
@@ -149,6 +172,7 @@ method text(Str $id, *@rows) {
     my $value = self.eval($id, |@rows);
     return '' unless $value.defined && $value !~~ Bool;
     my $name = self.htmlPropName(%!expressions{$id}<ast>);
+    return $value.Str if $value ~~ RenderedMarkup;
     return $value.Str if %!htmlProps{$name}:exists;
     escape-attr(js-string($value)).subst("'", '&#39;', :g);
 }
