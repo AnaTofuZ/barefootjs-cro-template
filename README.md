@@ -16,6 +16,6 @@ Current support includes nested components with props and JSX children (includin
 
 This is not yet equivalent to the official Mojo/ERB adapters. Imperative loop preambles, complex `flatMap` callback bodies, and other IR forms remain unsupported. The conformance comparison checks initial HTML only; interaction coverage is limited to the example counter. Unsupported compiler expressions fail explicitly; some accepted expressions can still fail during Raku rendering.
 
-To run the pinned upstream comparison locally, install dependencies in a checkout of BarefootJS at `f922d2fafb13b5632fbcea923d0992d9467ed316`, build `@barefootjs/client`, build this repository's Docker image, then run `bun scripts/compare-upstream.ts PATH_TO_BAREFOOTJS FIXTURE_ID...`.
+To run the pinned upstream comparison locally, install dependencies in a checkout of BarefootJS at `e297bef03c52fc37e1707a4c06604c29cde64cd6`, use bun 1.4 or newer (bun 1.3 does not link `@barefootjs/jsx`, so the client build fails), build `@barefootjs/client` with `bun run --filter @barefootjs/client build`, build this repository's Docker image, then run `bun scripts/compare-upstream.ts PATH_TO_BAREFOOTJS FIXTURE_ID...`.
 
 See the [BarefootJS custom adapter guide](https://github.com/piconic-ai/barefootjs/blob/main/docs/core/adapters/custom-adapter.md) and [Cro template syntax](https://cro.raku.org/docs/reference/cro-webapp-template-syntax).
