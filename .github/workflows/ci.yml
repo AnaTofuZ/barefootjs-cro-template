@@ -20,6 +20,7 @@ jobs:
       - run: docker run --rm -v "$PWD:/app" barefootjs-cro raku test/render.raku
       - run: git clone https://github.com/piconic-ai/barefootjs.git /tmp/barefootjs-reference
       - run: git -C /tmp/barefootjs-reference checkout e297bef03c52fc37e1707a4c06604c29cde64cd6
+      - run: docker run --rm -v "$PWD:/app" -v /tmp/barefootjs-reference:/upstream:ro barefootjs-cro raku test/scope-id.raku /upstream/packages/adapter-tests/vectors/scope-ids.json
       - run: bun install --frozen-lockfile
         working-directory: /tmp/barefootjs-reference
       - run: bun run --filter @barefootjs/client build

@@ -2,6 +2,20 @@ unit class BarefootJS::Cro::Expr;
 
 use Cro::WebApp::Template::Repository;
 
+# Object expressions retain their source order for subsequent attribute spreads.
+class LiteralObject is Hash {
+    has @.property-order;
+
+    method put($key, $value) {
+        @!property-order.push($key) unless self{$key}:exists;
+        self{$key} = $value;
+    }
+}
+
+sub spread-keys($object) {
+    $object ~~ LiteralObject ?? $object.property-order.list !! $object.keys.sort;
+}
+
 has %.data;
 has %.expressions;
 has %.attributes;
@@ -70,7 +84,14 @@ method child(Str $id, *@rows) {
         $childrenHtml = self.renderMarkup($spec<children>, %scope);
         %props<children> = $childrenHtml;
     }
-    &!childRenderer($spec, %props, self, $childrenHtml, %htmlProps);
+    my @keys;
+    for ($spec<rowPath> // []).list.kv -> $depth, $step {
+        my $frame = %scope{$spec<rowFrames>[$depth]};
+        @keys.push($step<keyParsed>.defined
+            ?? self.evaluate($step<keyParsed>, $frame<scope>)
+            !! ($step<index>.defined ?? $frame<index> !! $frame<ordinal>));
+    }
+    &!childRenderer($spec, %props, self, $childrenHtml, %htmlProps, @keys);
 }
 
 method renderMarkup(Str $template, %scope = {}) {
@@ -256,7 +277,7 @@ method preambleRows(Str $id, *@rows) {
             %scope{$declaration<name>} = $value;
             %locals{$declaration<name>} = $value;
         }
-        @output.push({ value => $item, index => $rowIndex, locals => %locals });
+        @output.push({ value => $item, index => $rowIndex, ordinal => $index, locals => %locals, scope => %scope });
     }
     @output.Array;
 }
@@ -266,9 +287,15 @@ method attrs(Str $id, *@rows) {
     my %scope;
     for $spec<rows>.list.kv -> $index, $name { %scope{$name} = @rows[$index] }
     my %values;
+    my @order;
     my %spreadNames = className => 'class', htmlFor => 'for', crossOrigin => 'crossorigin', httpEquiv => 'http-equiv', itemProp => 'itemprop', fetchPriority => 'fetchpriority', noModule => 'nomodule', formAction => 'formaction';
     my &put = -> $name, $item {
-        for %values.keys.grep({ $name.lc eq 'hidden' ?? $_ eq $name !! $_.lc eq $name.lc }) -> $old { %values{$old}:delete }
+        my $old = @order.first({ $name.lc eq 'hidden' ?? $_ eq $name !! $_.lc eq $name.lc }, :k);
+        if $old.defined {
+            @order[$old] = $name;
+        } else {
+            @order.push($name);
+        }
         %values{$name} = $item;
     };
     for $spec<entries>.list -> $entry {
@@ -278,7 +305,8 @@ method attrs(Str $id, *@rows) {
             my $bag = self.evaluate($value<parsed>, %scope);
             next unless $bag.defined;
             die 'Element attribute spread must be an object' unless $bag ~~ Associative;
-            for $bag.kv -> $key, $item {
+            for spread-keys($bag) -> $key {
+                my $item = $bag{$key};
                 my $attr = %spreadNames{$key} // $key;
                 &put($attr, $item);
             }
@@ -308,7 +336,8 @@ method attrs(Str $id, *@rows) {
     }
     my %boolean = set <allowFullScreen async autoFocus autoPlay checked controls default defer disabled formNoValidate hidden inert loop multiple muted noModule noValidate open playsInline readOnly required reversed selected>;
     my @output;
-    for %values.kv -> $name, $value {
+    for @order -> $name {
+        my $value = %values{$name};
         next unless $value.defined;
         next unless $name ~~ /^ <[A..Za..z_:]> <[A..Za..z0..9_.:\-]>* $/;
         next if $name eq 'key' || $name.lc.starts-with('on');
@@ -383,16 +412,16 @@ method evaluate($node, %scope = {}) {
         }
         when 'array-literal' { return $node<elements>.map({ self.evaluate($_, %scope) }).Array }
         when 'object-literal' {
-            my %value;
+            my $value = LiteralObject.new;
             for $node<properties>.list -> $property {
                 if $property<kind> eq 'spread' {
-                    my %spread = self.evaluate($property<expr>, %scope).Hash;
-                    for %spread.kv -> $key, $item { %value{$key} = $item }
+                    my $spread = self.evaluate($property<expr>, %scope);
+                    for spread-keys($spread) -> $key { $value.put($key, $spread{$key}) }
                 } else {
-                    %value{$property<key>} = self.evaluate($property<value>, %scope);
+                    $value.put($property<key>, self.evaluate($property<value>, %scope));
                 }
             }
-            return %value;
+            return $value;
         }
         when 'unary' {
             my $value = self.evaluate($node<argument>, %scope);

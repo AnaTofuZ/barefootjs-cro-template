@@ -3,6 +3,7 @@ use Test;
 use JSON::Fast;
 use BarefootJS::Cro;
 use BarefootJS::Cro::Expr;
+use BarefootJS::Cro::ScopeId;
 use Cro::WebApp::Template;
 
 my %manifest = from-json 'examples/generated/Counter.json'.IO.slurp;
@@ -111,4 +112,58 @@ is $plain-prop-evaluator.text('e0'), '&lt;script&gt;bad&lt;/script&gt;', 'ordina
 is $plain-prop-evaluator.renderMarkup('<i><$x>/<.x></i>', { x => '<unsafe>' }), '<i>&lt;unsafe&gt;/&lt;unsafe&gt;</i>', 'standalone JSX prop markup exposes both row bindings and context';
 spurt '/tmp/barefoot-attr-conditional.crotmp', '<div class="<?.ready>on</?><!>off</!>"></div>';
 is render-template('/tmp/barefoot-attr-conditional.crotmp', { ready => True }), '<div class="on"></div>', 'Cro conditional works inside an attribute';
+like $html, / 'bf-s="Counter_qn5phd"' /, 'first Counter uses its document root position';
+is render-barefoot('examples/generated/Counter.crotmp', { initial => 3 }, %manifest),
+    $html, 'each render starts a fresh session';
+
+my $dir = $*TMPDIR.add("cro-scope-test-{$*PID}");
+$dir.mkdir;
+LEAVE { if $dir.defined && $dir.d { .unlink for $dir.dir; $dir.rmdir } }
+my $root = $dir.add('Counter.crotmp');
+my $leaf = $dir.add('Leaf.crotmp');
+my $wrapper = $dir.add('Wrapper.crotmp');
+spurt $leaf, '<.bfScope>|';
+spurt $wrapper, q[<&HTML-AND-JAVASCRIPT(.bf.child('leaf'))>];
+spurt $root, q[<@.frames : $frame><&HTML-AND-JAVASCRIPT(.bf.child('wrapper', $frame))></@><&HTML-AND-JAVASCRIPT(.bf.child('other'))>];
+my %root-manifest = component => 'Counter', children => from-json(q|{
+    "wrapper":{"name":"Wrapper","slotId":"s0","deriveScope":true,"rows":["frame"],"props":[],
+        "rowFrames":["frame"],"rowPath":[{"key":"item","keyParsed":{"kind":"identifier","name":"item"},"index":null}]},
+    "other":{"name":"Leaf","slotId":"s1","deriveScope":false,"rows":[],"props":[]}
+}|);
+my %tree = Wrapper => { template => $wrapper.Str, manifest => {
+    component => 'Wrapper', children => { leaf => {
+        name => 'Leaf', slotId => 's2', deriveScope => False, rows => [], props => []
+    } }
+} }, Leaf => { template => $leaf.Str, manifest => { component => 'Leaf' } };
+my @keys = <a b a>;
+my @frames = @keys.map(-> $item { { scope => { item => $item } } });
+my @ids = render-barefoot($root.Str, { frames => @frames }, %root-manifest, registry => %tree).split('|', :skip-empty);
+is @ids.unique.elems, 4, 'distinct slots, rows and duplicate keys all mint unique ids';
+my %position = kind => 'child', unit => { kind => 'document' }, parent => 'Counter_qn5phd_s0_s2';
+for @keys.kv -> $index, $key {
+    %position<row> = rowPath('', $key);
+    is @ids[$index], scopeId('Leaf', %position, $index == 2 ?? 1 !! 0),
+        "adopting wrapper preserves row $index and duplicate occurrence";
+}
+%position<parent> = 'Counter_qn5phd_s1';
+%position<row> = '';
+is @ids[3], scopeId('Leaf', %position), 'another slot has its own position';
+
+spurt $root, q[<div bf-s="<.bfScope>" <&HTML-AND-JAVASCRIPT(.bf.rootAttrs)> <&HTML-AND-JAVASCRIPT(.bf.attrs('bag'))>></div>];
+spurt $dir.add('manifests.json'), q|{
+    "Counter":{"component":"Counter","attributes":{"bag":{"rows":[],"entries":[
+        {"name":"...","value":{"kind":"spread","parsed":{"kind":"identifier","name":"attrs"}}}
+    ]}}}
+}|;
+spurt $dir.add('props.json'), q|{"__instanceId":null,"z":0,"a":1,"attrs":{"title":"ok","id":"probe","lang":"en"}}|;
+sub sample-render() {
+    my $proc = run $*EXECUTABLE, 'scripts/render-fixture.raku', $dir.Str, 'Counter', :out, :bin;
+    my $bytes = $proc.out.slurp(:close);
+    is $proc.exitcode, 0, 'fixture process succeeded';
+    $bytes;
+}
+my $sample = sample-render();
+is-deeply sample-render(), $sample, 'independent processes render identical bytes';
+like $sample.decode, / 'bf-s="Counter_qn5phd"' /, 'null harness pin mints the document root';
+like $sample.decode, / 'id="probe" lang="en" title="ok"' /, 'unordered spread keys have stable output order';
 done-testing;

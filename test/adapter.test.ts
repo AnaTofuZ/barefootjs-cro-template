@@ -63,3 +63,36 @@ test('nested JSX children have distinct component ids and escape source text', (
   expect(adapter.manifests.Host.children.c0.children).toContain(".bf.child('c1')")
   expect(result.files.find(f => f.componentName === 'Leaf')?.content).toContain('A &amp; B')
 })
+
+test('child manifests retain each enclosing row key and index binding', () => {
+  const adapter = new CroTemplateAdapter()
+  const source = `export function Rows({ groups }: { groups: string[][] }) {
+    return <main>{groups.map((group, i) => <section key={i}><Label />
+      {group.map((item, j) => <Label key={item} />)}</section>)}</main>
+  }`
+  const result = compileJSX(source, 'Rows.tsx', { adapter })
+  expect(result.errors.filter(error => error.severity === 'error')).toEqual([])
+  const paths = Object.values(adapter.manifest.children).map(child => child.rowPath)
+  expect(paths).toMatchObject([
+    [{ key: 'i', index: 'i' }],
+    [{ key: 'i', index: 'i' }, { key: 'item', index: 'j' }],
+  ])
+})
+
+test('detached JSX props receive both enclosing row frames by their captured names', () => {
+  const adapter = new CroTemplateAdapter()
+  const source = `export function Host({ groups }: { groups: string[][] }) {
+    return <main>{groups.map((group, i) => <section key={i}>
+      {group.map(item => <Card key={item} header={<Label text={item} />} />)}
+    </section>)}</main>
+  }`
+  const result = compileJSX(source, 'Host.tsx', { adapter })
+  expect(result.errors.filter(error => error.severity === 'error')).toEqual([])
+  const children = Object.entries(adapter.manifest.children)
+  const [labelId, label] = children.find(([, child]) => child.name === 'Label')!
+  const card = children.find(([, child]) => child.name === 'Card')![1]
+  expect(card.rowFrames).toHaveLength(2)
+  expect(label.rows).toEqual(card.rows)
+  expect(card.props.find(prop => prop.name === 'header')?.markup)
+    .toContain(`.bf.child('${labelId}', ${label.rows.map(name => `.${name}`).join(', ')})`)
+})
