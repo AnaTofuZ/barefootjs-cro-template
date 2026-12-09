@@ -15,7 +15,7 @@ test('counter emits Cro markup and matching hydration markers', () => {
   expect(template).toContain('bf-s="<.bfScope>" <&HTML-AND-JAVASCRIPT(.bf.rootAttrs)>')
   expect(template).toContain("<!--bf:s0--><&HTML-AND-JAVASCRIPT(.bf.text('e0'))><!--/-->")
   expect(template).toContain('<script type="module" src="/Counter.client.js"></script>')
-  expect(adapter.manifest).toEqual({ component: 'Counter', propsObjectName: null, propAliases: {}, restProps: [], defaults: [{ name: 'initial', value: 0 }], locals: [], signals: [{ name: 'count', from: 'initial' }], memos: [], contextDefaults: {}, expressions: { e0: { ast: { kind: 'call', callee: { kind: 'identifier', name: 'count' }, args: [] }, rows: [] } }, attributes: {}, rawTexts: {}, sorts: {}, preambles: {}, providers: {}, children: {} })
+  expect(adapter.manifest).toEqual({ isClientComponent: true, component: 'Counter', propsObjectName: null, propAliases: {}, restProps: [], defaults: [{ name: 'initial', value: 0 }], locals: [], signals: [{ name: 'count', from: 'initial' }], memos: [], contextDefaults: {}, expressions: { e0: { ast: { kind: 'call', callee: { kind: 'identifier', name: 'count' }, args: [] }, rows: [] } }, attributes: {}, rawTexts: {}, sorts: {}, preambles: {}, providers: {}, children: {} })
 })
 
 test('arithmetic expressions are evaluated in Raku', () => {
@@ -62,4 +62,49 @@ test('nested JSX children have distinct component ids and escape source text', (
   expect(adapter.manifests.Host.children.c1.name).toBe('Leaf')
   expect(adapter.manifests.Host.children.c0.children).toContain(".bf.child('c1')")
   expect(result.files.find(f => f.componentName === 'Leaf')?.content).toContain('A &amp; B')
+})
+
+test('child manifests retain each enclosing row key and index binding', () => {
+  const adapter = new CroTemplateAdapter()
+  const source = `export function Rows({ groups }: { groups: string[][] }) {
+    return <main>{groups.map((group, i) => <section key={i}><Label />
+      {group.map((item, j) => <Label key={item} />)}</section>)}</main>
+  }`
+  const result = compileJSX(source, 'Rows.tsx', { adapter })
+  expect(result.errors.filter(error => error.severity === 'error')).toEqual([])
+  const paths = Object.values(adapter.manifest.children).map(child => child.rowPath)
+  expect(paths).toMatchObject([
+    [{ key: 'i', index: 'i' }],
+    [{ key: 'i', index: 'i' }, { key: 'item', index: 'j' }],
+  ])
+})
+
+test('detached JSX props receive both enclosing row frames by their captured names', () => {
+  const adapter = new CroTemplateAdapter()
+  const source = `export function Host({ groups }: { groups: string[][] }) {
+    return <main>{groups.map((group, i) => <section key={i}>
+      {group.map(item => <Card key={item} header={<Label text={item} />} />)}
+    </section>)}</main>
+  }`
+  const result = compileJSX(source, 'Host.tsx', { adapter })
+  expect(result.errors.filter(error => error.severity === 'error')).toEqual([])
+  const children = Object.entries(adapter.manifest.children)
+  const [labelId, label] = children.find(([, child]) => child.name === 'Label')!
+  const card = children.find(([, child]) => child.name === 'Card')![1]
+  expect(card.rowFrames).toHaveLength(2)
+  expect(label.rows).toEqual(card.rows)
+  expect(card.props.find(prop => prop.name === 'header')?.markup)
+    .toContain(`.bf.child('${labelId}', ${label.rows.map(name => `.${name}`).join(', ')})`)
+})
+
+test('server components emit only server assets and identify their manifest', () => {
+  const adapter = new CroTemplateAdapter()
+  expect(adapter.serverComponentsStayOnServer).toBe(true)
+  const result = compileJSX('export function Page() { return <main /> }', 'Page.tsx', {
+    adapter, scriptAssets: ['/Page.client.js'],
+  })
+  expect(result.errors).toEqual([])
+  expect(adapter.manifest.isClientComponent).toBe(false)
+  expect(result.files.some(file => file.type === 'clientJs')).toBe(false)
+  expect(result.files.find(file => file.type === 'markedTemplate')!.content).not.toContain('<script')
 })

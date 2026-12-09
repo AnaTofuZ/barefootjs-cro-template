@@ -1,4 +1,4 @@
-import { BaseAdapter, derivesScopeFromSlot, parseExpression } from '@barefootjs/jsx'
+import { BaseAdapter, containsComponentCall, derivesScopeFromSlot, parseExpression } from '@barefootjs/jsx'
 import { toHTMLAttrName, toSpreadAttrName } from '@barefootjs/shared'
 import type {
   AdapterGenerateOptions, AdapterOutput, ComponentIR, IRNode, IRElement,
@@ -8,10 +8,13 @@ import type {
 } from '@barefootjs/jsx'
 
 type Seed = { name: string; from?: string; value?: string | number | boolean | null; expr?: ParsedExpr; markup?: string }
-type Child = { name: string; slotId: string | null; props: Seed[]; rows: string[]; deriveScope: boolean; children?: string }
+type Child = { name: string; slotId: string | null; props: Seed[]; rows: string[]; rowPath?: IRComponent['rowPath']; rowFrames?: string[]; deriveScope: boolean; children?: string }
+
+// Hidden row entry that carries a loop's scope, so a child component can derive its row key.
+const ROW_FRAME = '_bfScopeRow'
 type RawText = { tag: 'style' | 'script'; rows: string[]; parts: ({ text: string } | { ast: ParsedExpr })[] }
 type Preamble = { array: ParsedExpr; rows: string[]; param: string; index: string | null; bindings: NonNullable<IRLoop['paramBindings']>; declarations: { name: string; valueParsed: ParsedExpr }[]; filter?: { param: string; predicate: ParsedExpr }; sort?: ParsedExpr; chainOrder?: string; iterationShape?: string; objectIteration?: string }
-export type CroManifest = { component: string; propsObjectName: string | null; propAliases: Record<string, string>; restProps: { name: string; exclude: string[] }[]; defaults: Seed[]; locals: Seed[]; signals: Seed[]; memos: Seed[]; contextDefaults: Record<string, ParsedExpr>; expressions: Record<string, { ast: ParsedExpr; rows: string[] }>; attributes: Record<string, { rows: string[]; entries: { name: string; value: AttrValue; skipUndefined?: boolean }[] }>; rawTexts: Record<string, RawText>; sorts: Record<string, { array: ParsedExpr; comparator: ParsedExpr; rows: string[] }>; preambles: Record<string, Preamble>; providers: Record<string, { contextName: string; value: ParsedExpr; rows: string[]; children: string }>; children: Record<string, Child> }
+export type CroManifest = { isClientComponent: boolean; component: string; propsObjectName: string | null; propAliases: Record<string, string>; restProps: { name: string; exclude: string[] }[]; defaults: Seed[]; locals: Seed[]; signals: Seed[]; memos: Seed[]; contextDefaults: Record<string, ParsedExpr>; expressions: Record<string, { ast: ParsedExpr; rows: string[] }>; attributes: Record<string, { rows: string[]; entries: { name: string; value: AttrValue; skipUndefined?: boolean }[] }>; rawTexts: Record<string, RawText>; sorts: Record<string, { array: ParsedExpr; comparator: ParsedExpr; rows: string[] }>; preambles: Record<string, Preamble>; providers: Record<string, { contextName: string; value: ParsedExpr; rows: string[]; children: string }>; children: Record<string, Child> }
 
 const html = (s: string) => s.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 const voidTags = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr'])
@@ -20,8 +23,10 @@ const booleanAttrs = new Set(['allowFullScreen', 'async', 'autoFocus', 'autoPlay
 export class CroTemplateAdapter extends BaseAdapter {
   name = 'cro-template'
   extension = '.crotmp'
+  // The compiler reads this capability from the adapter object.
+  serverComponentsStayOnServer = true
   templatesPerComponent = true
-  manifest: CroManifest = { component: '', propsObjectName: null, propAliases: {}, restProps: [], defaults: [], locals: [], signals: [], memos: [], contextDefaults: {}, expressions: {}, attributes: {}, rawTexts: {}, sorts: {}, preambles: {}, providers: {}, children: {} }
+  manifest: CroManifest = { isClientComponent: false, component: '', propsObjectName: null, propAliases: {}, restProps: [], defaults: [], locals: [], signals: [], memos: [], contextDefaults: {}, expressions: {}, attributes: {}, rawTexts: {}, sorts: {}, preambles: {}, providers: {}, children: {} }
   manifests: Record<string, CroManifest> = {}
   private props = new Set<string>()
   private propsObjectName: string | null = null
@@ -48,6 +53,7 @@ export class CroTemplateAdapter extends BaseAdapter {
       contextDefaults[constant.name] = constant.parsed.args[0]
     }
     this.manifest = {
+      isClientComponent: !!ir.metadata.isClientComponent,
       component: ir.metadata.componentName,
       propsObjectName: ir.metadata.propsObjectName,
       propAliases: Object.fromEntries(ir.metadata.propsParams.filter(p => p.sourceName && p.sourceName !== p.name).map(p => [p.name, p.sourceName!])),
@@ -66,7 +72,7 @@ export class CroTemplateAdapter extends BaseAdapter {
       children: {},
     }
     const body = this.renderNode(ir.root)
-    const scripts = options.skipScriptRegistration ? '' : (options.scriptAssets ?? []).map(src => `<script type="module" src="${html(src)}"></script>`).join('')
+    const scripts = !this.manifest.isClientComponent || options.skipScriptRegistration ? '' : (options.scriptAssets ?? []).map(src => `<script type="module" src="${html(src)}"></script>`).join('')
     const template = body + scripts
     this.manifests[ir.metadata.componentName] = this.manifest
     return {
@@ -151,8 +157,8 @@ export class CroTemplateAdapter extends BaseAdapter {
       case 'expression': return this.renderExpression(node)
       case 'conditional': return this.renderConditional(node)
       case 'loop': return this.renderLoop(node)
-      case 'fragment': return this.renderChildren(node.children)
-      case 'component': return this.renderComponent(node)
+      case 'fragment': return this.withScopeComment(node, this.renderChildren(node.children))
+      case 'component': return this.withScopeComment(node, this.renderComponent(node))
       case 'slot': return '<&HTML-AND-JAVASCRIPT(.bf.childrenHtml)>'
       case 'provider': return this.renderProvider(node)
       case 'if-statement': return this.renderIfStatement(node)
@@ -177,7 +183,7 @@ export class CroTemplateAdapter extends BaseAdapter {
       : null
     if (!ast || ast.kind === 'unsupported') throw new Error(`Cro adapter: unsupported provider value ${provider.contextName}`)
     const id = `v${Object.keys(this.manifest.providers).length}`
-    this.manifest.providers[id] = { contextName: provider.contextName, value: ast, rows: [...this.rows], children: this.renderChildren(provider.children) }
+    this.manifest.providers[id] = { contextName: provider.contextName, value: ast, rows: [...this.rows], children: this.renderMarkup(provider.children) }
     return `<&HTML-AND-JAVASCRIPT(.bf.provider('${id}'${this.rows.map(row => `, ${this.rowArg(row)}`).join('')}))>`
   }
 
@@ -257,7 +263,7 @@ export class CroTemplateAdapter extends BaseAdapter {
 
   renderLoop(loop: IRLoop): string {
     if (loop.flatMapCallback) throw new Error('Cro adapter: complex flatMap callbacks are not supported yet')
-    if (loop.preamble || loop.paramBindings?.length || loop.objectIteration) return this.renderPreambleLoop(loop)
+    if (loop.preamble || loop.paramBindings?.length || loop.objectIteration || loop.children.some(containsComponentCall)) return this.renderPreambleLoop(loop)
     let source: string
     try { source = this.ref(loop.array) }
     catch { source = `<${this.register(loop.array, loop.arrayParsed)}>` }
@@ -283,6 +289,7 @@ export class CroTemplateAdapter extends BaseAdapter {
       this.rowRefs.set(loop.index, `${entry}.index`)
       this.rows.push(loop.param, loop.index)
     } else {
+      this.rowRefs.delete(loop.param)
       this.rows.push(loop.param)
     }
     this.reactiveLoopDepth++
@@ -297,8 +304,8 @@ export class CroTemplateAdapter extends BaseAdapter {
     this.rows.splice(loop.index ? -2 : -1)
     if (oldSlotParam) this.slotRows.add(loop.param)
     if (loop.index && oldSlotIndex) this.slotRows.add(loop.index)
+    if (oldParam) this.rowRefs.set(loop.param, oldParam); else this.rowRefs.delete(loop.param)
     if (loop.index) {
-      if (oldParam) this.rowRefs.set(loop.param, oldParam); else this.rowRefs.delete(loop.param)
       if (oldIndex) this.rowRefs.set(loop.index, oldIndex); else this.rowRefs.delete(loop.index)
     }
     return `<!--bf-loop:${loop.markerId}--><@${source.slice(1, -1)} : $${loop.index ? entry : loop.param}>${body}</@><!--bf-/loop:${loop.markerId}-->`
@@ -317,10 +324,13 @@ export class CroTemplateAdapter extends BaseAdapter {
     this.manifest.preambles[id] = { array, rows: outerRows, param: loop.param, index: loop.index, bindings, declarations, ...(filter ? { filter } : {}), ...(loop.sortComparator ? { sort: loop.sortComparator.arrow } : {}), chainOrder: loop.chainOrder, iterationShape: loop.iterationShape, objectIteration: loop.objectIteration }
     const entry = `_bfRow${this.rows.length}`
     const names = [...(bindings.length ? bindings.map(b => b.name) : [loop.param]), ...(loop.index ? [loop.index] : []), ...declarations.map(d => d.name)]
+    const frame = `${ROW_FRAME}${id}`
+    names.push(frame)
     const oldRefs = new Map(names.map(name => [name, this.rowRefs.get(name)]))
     const oldSlots = new Set(this.slotRows)
     for (const name of names) this.slotRows.delete(name)
     if (!bindings.length) this.rowRefs.set(loop.param, `${entry}.value`)
+    this.rowRefs.set(frame, entry)
     for (const binding of bindings) this.rowRefs.set(binding.name, `${entry}.locals.${binding.name}`)
     if (loop.index) this.rowRefs.set(loop.index, `${entry}.index`)
     for (const declaration of declarations) this.rowRefs.set(declaration.name, `${entry}.locals.${declaration.name}`)
@@ -338,24 +348,36 @@ export class CroTemplateAdapter extends BaseAdapter {
     return `<!--bf-loop:${loop.markerId}--><@.bf.preambleRows('${id}'${args}) : $${entry}>${body}</@><!--bf-/loop:${loop.markerId}-->`
   }
 
+  // Detached templates receive logical row names as context fields. The
+  // enclosing template's loop entry variables exist only at the call site.
+  private withScopeComment(node: Extract<IRNode, { type: 'fragment' | 'component' }>, body: string): string {
+    return node.needsScopeComment ? `<&HTML-AND-JAVASCRIPT(.bf.scopeComment)>${body}<!--bf-/scope:<.bfScope>-->` : body
+  }
+
+  private renderMarkup(nodes: IRNode[]): string {
+    const previous = this.slotRows
+    this.slotRows = new Set(this.rows)
+    try {
+      return this.renderChildren(nodes)
+    } finally {
+      this.slotRows = previous
+    }
+  }
+
   renderComponent(comp: IRComponent): string {
     const props = comp.props.filter(p => !p.clientOnly && !/^on[A-Z]/.test(p.name)).map(p => {
       if (p.value.kind === 'literal') return { name: p.name, value: p.value.value }
       if (p.value.kind === 'boolean-shorthand') return { name: p.name, value: true }
       if (p.value.kind === 'expression') return this.seed(p.name, p.value.expr, p.value.parsed)
       if (p.value.kind === 'spread') return this.seed('...', p.value.expr, p.value.parsed)
-      if (p.value.kind === 'jsx-children') return { name: p.name, markup: this.renderChildren(p.value.children) }
+      if (p.value.kind === 'jsx-children') return { name: p.name, markup: this.renderMarkup(p.value.children) }
       throw new Error(`Cro adapter: unsupported ${p.value.kind} child prop`)
     })
     const id = `c${Object.keys(this.manifest.children).length}`
     const args = this.rows.map(row => this.rowArg(row))
-    const spec: Child = { name: comp.name, slotId: comp.slotId, props, rows: [...this.rows], deriveScope: derivesScopeFromSlot(comp) }
+    const spec: Child = { name: comp.name, slotId: comp.slotId, props, rows: [...this.rows], ...(comp.rowPath ? { rowPath: comp.rowPath, rowFrames: this.rows.filter(row => row.startsWith(ROW_FRAME)) } : {}), deriveScope: derivesScopeFromSlot(comp) }
     this.manifest.children[id] = spec
-    const previousSlotRows = new Set(this.slotRows)
-    for (const row of this.rows) this.slotRows.add(row)
-    const children = comp.children.length ? this.renderChildren(comp.children) : undefined
-    this.slotRows = previousSlotRows
-    if (children !== undefined) spec.children = children
+    if (comp.children.length) spec.children = this.renderMarkup(comp.children)
     return `<&HTML-AND-JAVASCRIPT(.bf.child('${id}'${args.map(arg => `, ${arg}`).join('')}))>`
   }
   renderScopeMarker(_instanceIdExpr: string): string { return 'bf-s="<.bfScope>" <&HTML-AND-JAVASCRIPT(.bf.rootAttrs)>' }

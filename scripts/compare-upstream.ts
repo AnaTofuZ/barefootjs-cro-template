@@ -38,10 +38,8 @@ for (const fixture of jsxFixtures.filter((f: { id: string }) => requested.has(f.
     const [html, stderr] = await Promise.all([new Response(process.stdout).text(), new Response(process.stderr).text()])
     if (await process.exited) throw new Error(stderr.trim())
     {
-      let actual = normalize(html)
+      const actual = normalize(html)
       const expected = normalize(await renderHonoComponent({ source: fixture.source, adapter: new HonoAdapter(), props: fixture.props, components: fixture.components, componentName: fixture.componentName }))
-      const firstScope = expected.match(/bf-s="([^"]+)"/)?.[1]
-      if (firstScope?.endsWith('_*')) actual = actual.replace(/bf-s="test((?:_s\d+)*)"/g, `bf-s="${firstScope}$1"`)
       if (actual !== expected) throw new Error(`HTML differs\nactual: ${actual}\nexpected: ${expected}`)
     }
     console.log(`PASS ${fixture.id}`)
