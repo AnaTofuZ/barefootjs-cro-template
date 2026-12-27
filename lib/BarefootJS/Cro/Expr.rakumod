@@ -83,28 +83,40 @@ method child(Str $id, *@rows) {
     my $spec = %!children{$id} // die "Missing child $id";
     my %scope;
     for $spec<rows>.list.kv -> $index, $name { %scope{$name} = @rows[$index] }
+    my %props = self.childProps($spec, %scope);
+    my %htmlProps = %props.pairs.grep({ .value ~~ RenderedMarkup }).map({ .key => True });
+    my $childrenHtml = %props<children> if %htmlProps<children>:exists;
+    &!childRenderer($spec, %props, self, $childrenHtml, %htmlProps, self.childKeys($spec, %scope));
+}
+
+method childProps($spec, %scope) {
     my %props;
-    my $childrenHtml;
     for $spec<props>.list -> $prop {
-        my $value = ($prop<markup>:exists)
-            ?? (self.renderMarkup($prop<markup>, %scope) but RenderedMarkup)
-            !! (($prop<from>:exists)
-            ?? %!data{$prop<from>}
-            !! (($prop<expr>:exists) ?? self.evaluate($prop<expr>, %scope) !! $prop<value>));
-        if $prop<name> eq '...' {
-            if $value.defined {
-                die 'Component prop spread must be an object' unless $value ~~ Associative;
-                for $value.kv -> $name, $item { %props{$name} = $item }
-            }
-        } else {
-            my $source = $prop<from> // ($prop<expr>:exists ?? self.htmlPropName($prop<expr>) !! '');
-            %props{$prop<name>} = $source ne '' && (%!htmlProps{$source}:exists) && $value ~~ Str && $value !~~ RenderedMarkup
-                ?? ($value but RenderedMarkup) !! $value;
+        my $value = self.childPropValue($prop, %scope);
+        if $prop<name> ne '...' {
+            %props{$prop<name>} = $value;
+        } elsif $value.defined {
+            die 'Component prop spread must be an object' unless $value ~~ Associative;
+            for $value.kv -> $name, $item { %props{$name} = $item }
         }
     }
     if $spec<children>:exists {
         %props<children> = (self.renderMarkup($spec<children>, %scope) but RenderedMarkup);
     }
+    %props;
+}
+
+method childPropValue($prop, %scope) {
+    return self.renderMarkup($prop<markup>, %scope) but RenderedMarkup if $prop<markup>:exists;
+    return $prop<value> unless ($prop<from>:exists) || ($prop<expr>:exists);
+    my $value = ($prop<from>:exists) ?? %!data{$prop<from>} !! self.evaluate($prop<expr>, %scope);
+    return $value if $value !~~ Str || $value ~~ RenderedMarkup;
+    my $source = $prop<from> // self.htmlPropName($prop<expr>);
+    %!htmlProps{$source}:exists ?? ($value but RenderedMarkup) !! $value;
+}
+
+# One key per enclosing loop: the authored key, or the row's index or position.
+method childKeys($spec, %scope) {
     my @keys;
     for ($spec<rowPath> // []).list.kv -> $depth, $step {
         my $frame = %scope{$spec<rowFrames>[$depth]};
@@ -112,9 +124,7 @@ method child(Str $id, *@rows) {
             ?? self.evaluate($step<keyParsed>, $frame<scope>)
             !! ($step<index>.defined ?? $frame<index> !! $frame<ordinal>));
     }
-    my %htmlProps = %props.pairs.grep({ .value ~~ RenderedMarkup }).map({ .key => True });
-    $childrenHtml = %props<children> if %htmlProps<children>:exists;
-    &!childRenderer($spec, %props, self, $childrenHtml, %htmlProps, @keys);
+    @keys;
 }
 
 method renderMarkup(Str $template, %scope = {}) {

@@ -228,4 +228,11 @@ for { defaults => [{ kind => 'literal', value => 1 },] }, { rest => True }, { ca
     throws-like { $absent.invokeArrow(%arrow, ['a']) }, Exception, message => /'Unsupported default, rest, async or generator'/,
         "a callback with {%extra.keys} fails instead of rendering a wrong value";
 }
+
+spurt $dir.add('Seeds.crotmp'), q[<&HTML-AND-JAVASCRIPT(.bf.text('a'))>|<&HTML-AND-JAVASCRIPT(.bf.text('b'))>|<&HTML-AND-JAVASCRIPT(.bf.text('c'))>];
+my %seeds = component => 'Seeds', defaults => [{ name => 'label', from => 'title' },],
+    signals => [{ name => 'current', from => 'label' },], memos => [{ name => 'shown', from => 'title' },],
+    expressions => %( <a b c>.kv.map(-> $i, $id { $id => { ast => ident(<label current shown>[$i]), rows => [] } }) );
+is render-barefoot($dir.add('Seeds.crotmp').Str, { title => 'T' }, %seeds), 'T|T|T', 'defaults, signals and memos can copy a prop';
+is render-barefoot($dir.add('Seeds.crotmp').Str, { title => 'T', label => 'L' }, %seeds), 'L|L|T', 'a passed prop wins over its default';
 done-testing;
