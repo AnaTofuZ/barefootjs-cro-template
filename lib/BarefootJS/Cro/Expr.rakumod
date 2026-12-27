@@ -2,6 +2,32 @@ unit class BarefootJS::Cro::Expr;
 
 use Cro::WebApp::Template::Repository;
 
+# Object expressions retain their source order for subsequent attribute spreads.
+class LiteralObject is Hash {
+    has @.property-order;
+
+    method put($key, $value) {
+        @!property-order.push($key) unless self{$key}:exists;
+        self{$key} = $value;
+    }
+}
+
+sub spread-keys($object) {
+    $object ~~ LiteralObject ?? $object.property-order.list !! $object.keys.sort;
+}
+
+# Preserve markup identity through spreads, aliases and nested data structures.
+role RenderedMarkup { }
+
+sub island-props($value) is export {
+    return Any if $value ~~ RenderedMarkup;
+    if $value ~~ Associative {
+        return $value.pairs.grep({ .value !~~ RenderedMarkup }).map({ .key => island-props(.value) }).Hash;
+    }
+    return $value.map({ island-props($_) }).Array if $value ~~ Positional;
+    $value;
+}
+
 has %.data;
 has %.expressions;
 has %.attributes;
@@ -19,6 +45,8 @@ has $.scope;
 has $.parentScope;
 has $.mountSlot;
 has $.isChild;
+has $.root;
+has $.hostLink;
 has $.propsJson;
 has $.childrenHtml;
 
@@ -27,50 +55,76 @@ method contextValues { %!contexts }
 method set(Str $name, $value) { %!data{$name} = $value }
 method childrenHtml {
     return $!childrenHtml if $!childrenHtml.defined;
+    return %!data<children>.Str if %!data<children> ~~ RenderedMarkup;
     return '' unless %!data<children>.defined;
     %!data<children>.Str.trans(['&', '<', '>', '"'] => ['&amp;', '&lt;', '&gt;', '&quot;']);
 }
 
 method rootAttrs {
-    return 'bf-r=""' ~ ($!propsJson eq '{}' ?? '' !! ' bf-p="' ~ escape-attr($!propsJson) ~ '"') unless $!isChild;
-    my $markers = $!mountSlot.defined
-        ?? 'bf-h="' ~ escape-attr($!parentScope) ~ '" bf-m="' ~ escape-attr($!mountSlot) ~ '"'
-        !! '';
-    return $markers ~ (%!data<key>.defined ?? ' data-key="' ~ escape-attr(%!data<key>) ~ '"' !! '');
+    my @attrs;
+    if $!root {
+        @attrs.push('bf-r=""');
+        @attrs.push('bf-p="' ~ escape-attr($!propsJson) ~ '"') if $!propsJson.chars;
+    }
+    if $!hostLink {
+        @attrs.push('bf-h="' ~ escape-attr($!parentScope) ~ '"', 'bf-m="' ~ escape-attr($!mountSlot) ~ '"');
+    }
+    @attrs.push('data-key="' ~ escape-attr(%!data<key>) ~ '"') if $!isChild && %!data<key>.defined;
+    @attrs.join(' ');
+}
+
+method scopeComment {
+    my $link = $!hostLink ?? "|h=$!parentScope|m=$!mountSlot" !! '';
+    my $props = $!propsJson.chars ?? '|' ~ $!propsJson.trans(['<', '>'] => ['\\u003c', '\\u003e']) !! '';
+    '<!--bf-scope:' ~ $!scope ~ $link ~ $props ~ '-->';
 }
 
 method child(Str $id, *@rows) {
     my $spec = %!children{$id} // die "Missing child $id";
     my %scope;
     for $spec<rows>.list.kv -> $index, $name { %scope{$name} = @rows[$index] }
+    my %props = self.childProps($spec, %scope);
+    my %htmlProps = %props.pairs.grep({ .value ~~ RenderedMarkup }).map({ .key => True });
+    my $childrenHtml = %props<children> if %htmlProps<children>:exists;
+    &!childRenderer($spec, %props, self, $childrenHtml, %htmlProps, self.childKeys($spec, %scope));
+}
+
+method childProps($spec, %scope) {
     my %props;
-    my %htmlProps;
-    my $childrenHtml;
     for $spec<props>.list -> $prop {
-        my $value = ($prop<markup>:exists)
-            ?? self.renderMarkup($prop<markup>, %scope)
-            !! (($prop<from>:exists)
-            ?? %!data{$prop<from>}
-            !! (($prop<expr>:exists) ?? self.evaluate($prop<expr>, %scope) !! $prop<value>));
-        if $prop<name> eq '...' {
-            if $value.defined {
-                die 'Component prop spread must be an object' unless $value ~~ Associative;
-                for $value.kv -> $name, $item { %props{$name} = $item }
-            }
-        } else {
+        my $value = self.childPropValue($prop, %scope);
+        if $prop<name> ne '...' {
             %props{$prop<name>} = $value;
-            my $source = $prop<from> // ($prop<expr>:exists ?? self.htmlPropName($prop<expr>) !! '');
-            my $isMarkup = $prop<markup>:exists;
-            $isMarkup = True if %!htmlProps{$source}:exists;
-            %htmlProps{$prop<name>} = True if $isMarkup;
-            $childrenHtml = $value if $prop<name> eq 'children' && $isMarkup;
+        } elsif $value.defined {
+            die 'Component prop spread must be an object' unless $value ~~ Associative;
+            for $value.kv -> $name, $item { %props{$name} = $item }
         }
     }
     if $spec<children>:exists {
-        $childrenHtml = self.renderMarkup($spec<children>, %scope);
-        %props<children> = $childrenHtml;
+        %props<children> = (self.renderMarkup($spec<children>, %scope) but RenderedMarkup);
     }
-    &!childRenderer($spec, %props, self, $childrenHtml, %htmlProps);
+    %props;
+}
+
+method childPropValue($prop, %scope) {
+    return self.renderMarkup($prop<markup>, %scope) but RenderedMarkup if $prop<markup>:exists;
+    return $prop<value> unless ($prop<from>:exists) || ($prop<expr>:exists);
+    my $value = ($prop<from>:exists) ?? %!data{$prop<from>} !! self.evaluate($prop<expr>, %scope);
+    return $value if $value !~~ Str || $value ~~ RenderedMarkup;
+    my $source = $prop<from> // self.htmlPropName($prop<expr>);
+    %!htmlProps{$source}:exists ?? ($value but RenderedMarkup) !! $value;
+}
+
+# One key per enclosing loop: the authored key, or the row's index or position.
+method childKeys($spec, %scope) {
+    my @keys;
+    for ($spec<rowPath> // []).list.kv -> $depth, $step {
+        my $frame = %scope{$spec<rowFrames>[$depth]};
+        @keys.push($step<keyParsed>.defined
+            ?? self.evaluate($step<keyParsed>, $frame<scope>)
+            !! ($step<index>.defined ?? $frame<index> !! $frame<ordinal>));
+    }
+    @keys;
 }
 
 method renderMarkup(Str $template, %scope = {}) {
@@ -128,6 +182,7 @@ method text(Str $id, *@rows) {
     my $value = self.eval($id, |@rows);
     return '' unless $value.defined && $value !~~ Bool;
     my $name = self.htmlPropName(%!expressions{$id}<ast>);
+    return $value.Str if $value ~~ RenderedMarkup;
     return $value.Str if %!htmlProps{$name}:exists;
     escape-attr(js-string($value)).subst("'", '&#39;', :g);
 }
@@ -168,6 +223,7 @@ method sortValues($items, $comparator, %scope = {}) {
 
 method invokeArrow($arrow, @args, %scope = {}) {
     die 'Expected an arrow expression' unless $arrow<kind> eq 'arrow';
+    die 'Unsupported default, rest, async or generator callback' if $arrow<defaults> || $arrow<rest> || $arrow<callKind>;
     my %callScope = %scope;
     for $arrow<params>.list.kv -> $index, $name { %callScope{$name} = @args[$index] }
     self.evaluate($arrow<body>, %callScope);
@@ -256,7 +312,7 @@ method preambleRows(Str $id, *@rows) {
             %scope{$declaration<name>} = $value;
             %locals{$declaration<name>} = $value;
         }
-        @output.push({ value => $item, index => $rowIndex, locals => %locals });
+        @output.push({ value => $item, index => $rowIndex, ordinal => $index, locals => %locals, scope => %scope });
     }
     @output.Array;
 }
@@ -266,9 +322,15 @@ method attrs(Str $id, *@rows) {
     my %scope;
     for $spec<rows>.list.kv -> $index, $name { %scope{$name} = @rows[$index] }
     my %values;
+    my @order;
     my %spreadNames = className => 'class', htmlFor => 'for', crossOrigin => 'crossorigin', httpEquiv => 'http-equiv', itemProp => 'itemprop', fetchPriority => 'fetchpriority', noModule => 'nomodule', formAction => 'formaction';
     my &put = -> $name, $item {
-        for %values.keys.grep({ $name.lc eq 'hidden' ?? $_ eq $name !! $_.lc eq $name.lc }) -> $old { %values{$old}:delete }
+        my $old = @order.first({ $name.lc eq 'hidden' ?? $_ eq $name !! $_.lc eq $name.lc }, :k);
+        if $old.defined {
+            @order[$old] = $name;
+        } else {
+            @order.push($name);
+        }
         %values{$name} = $item;
     };
     for $spec<entries>.list -> $entry {
@@ -278,7 +340,8 @@ method attrs(Str $id, *@rows) {
             my $bag = self.evaluate($value<parsed>, %scope);
             next unless $bag.defined;
             die 'Element attribute spread must be an object' unless $bag ~~ Associative;
-            for $bag.kv -> $key, $item {
+            for spread-keys($bag) -> $key {
+                my $item = $bag{$key};
                 my $attr = %spreadNames{$key} // $key;
                 &put($attr, $item);
             }
@@ -308,7 +371,8 @@ method attrs(Str $id, *@rows) {
     }
     my %boolean = set <allowFullScreen async autoFocus autoPlay checked controls default defer disabled formNoValidate hidden inert loop multiple muted noModule noValidate open playsInline readOnly required reversed selected>;
     my @output;
-    for %values.kv -> $name, $value {
+    for @order -> $name {
+        my $value = %values{$name};
         next unless $value.defined;
         next unless $name ~~ /^ <[A..Za..z_:]> <[A..Za..z0..9_.:\-]>* $/;
         next if $name eq 'key' || $name.lc.starts-with('on');
@@ -356,6 +420,15 @@ method rawText(Str $id, *@rows) {
     @output.join;
 }
 
+method indexAccess($node, %scope) {
+    my $object = self.evaluate($node<object>, %scope);
+    return Nil if $node<optional> && !$object.defined;
+    my $index = self.evaluate($node<index>, %scope);
+    return $object{$index} if $object ~~ Associative;
+    return $object[$index.Int] if $object ~~ Positional;
+    die 'Unsupported index access';
+}
+
 method evaluate($node, %scope = {}) {
     given $node<kind> {
         when 'literal' { return $node<value> }
@@ -374,25 +447,19 @@ method evaluate($node, %scope = {}) {
             return $object[$key.Int] if $object ~~ Positional && $key ~~ /^\d+$/;
             die "Unsupported member $key";
         }
-        when 'index-access' {
-            my $object = self.evaluate($node<object>, %scope);
-            my $index = self.evaluate($node<index>, %scope);
-            return $object{$index} if $object ~~ Associative;
-            return $object[$index.Int] if $object ~~ Positional;
-            die 'Unsupported index access';
-        }
+        when 'index-access' { return self.indexAccess($node, %scope) }
         when 'array-literal' { return $node<elements>.map({ self.evaluate($_, %scope) }).Array }
         when 'object-literal' {
-            my %value;
+            my $value = LiteralObject.new;
             for $node<properties>.list -> $property {
                 if $property<kind> eq 'spread' {
-                    my %spread = self.evaluate($property<expr>, %scope).Hash;
-                    for %spread.kv -> $key, $item { %value{$key} = $item }
+                    my $spread = self.evaluate($property<expr>, %scope);
+                    for spread-keys($spread) -> $key { $value.put($key, $spread{$key}) }
                 } else {
-                    %value{$property<key>} = self.evaluate($property<value>, %scope);
+                    $value.put($property<key>, self.evaluate($property<value>, %scope));
                 }
             }
-            return %value;
+            return $value;
         }
         when 'unary' {
             my $value = self.evaluate($node<argument>, %scope);

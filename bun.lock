@@ -5,9 +5,9 @@
     "": {
       "name": "barefootjs-cro-template",
       "dependencies": {
-        "@barefootjs/client": "0.41.4",
-        "@barefootjs/jsx": "0.41.4",
-        "@barefootjs/shared": "0.41.4",
+        "@barefootjs/client": "0.46.0",
+        "@barefootjs/jsx": "0.46.0",
+        "@barefootjs/shared": "0.46.0",
         "typescript": "^5.9.3",
       },
       "devDependencies": {
@@ -18,11 +18,11 @@
     },
   },
   "packages": {
-    "@barefootjs/client": ["@barefootjs/client@0.41.4", "", { "dependencies": { "@barefootjs/shared": "0.41.4" }, "peerDependencies": { "@barefootjs/jsx": ">=0.2.0" }, "optionalPeers": ["@barefootjs/jsx"] }, "sha512-XOiU6cjst1ffDsvRxppRwqO0o6WSMLo1s+UK3JFFdj4phkrMlTmyhpDUFvwlKUJ8reu3qkDltu7OPMoj8I92TA=="],
+    "@barefootjs/client": ["@barefootjs/client@0.46.0", "", { "dependencies": { "@barefootjs/shared": "0.46.0" }, "peerDependencies": { "@barefootjs/jsx": ">=0.46.0" }, "optionalPeers": ["@barefootjs/jsx"] }, "sha512-mRw9Q78ORJmaKm1o9JeHgLaM5PswnL3v3sNoLJXeDRn2ZV5N9APuqUW+B6ixB66godoBX7Qor2sq+D0oTD45iw=="],
 
-    "@barefootjs/jsx": ["@barefootjs/jsx@0.41.4", "", { "dependencies": { "@barefootjs/shared": "0.41.4" }, "peerDependencies": { "@barefootjs/client": ">=0.2.0", "typescript": "^5.0.0" } }, "sha512-CNWaKWYyvIBkxXN1nnrw1B6336yirYm/wjR3hK/bYtTGG4FRIMsODSki43qEuUmve3fZWCR8H8mrOdogVnRtbA=="],
+    "@barefootjs/jsx": ["@barefootjs/jsx@0.46.0", "", { "dependencies": { "@barefootjs/shared": "0.46.0" }, "peerDependencies": { "@barefootjs/client": ">=0.46.0", "typescript": "^5.0.0" } }, "sha512-d5FspBSqLgdwZ0Umg1Kn776uvYTGlVgrop8cCn6otgDjt5UV+OSnKu0qmDrlRCXs+2j1mCxEM5gayAzuxXTaDA=="],
 
-    "@barefootjs/shared": ["@barefootjs/shared@0.41.4", "", {}, "sha512-n8GumnXjW+RnicG7SvZ6kgijgf+epXHu58jCi3FEU3tdEhBKgzKZmMxOOwHp/pQnbXlzf03gVXQei6Jl+5bDfg=="],
+    "@barefootjs/shared": ["@barefootjs/shared@0.46.0", "", {}, "sha512-vkDwk9KqEWAAsmo11AKw4ePCPGqtLvcEzmMWHPqztWalpGuxt6KgDUwltMxje5UkdCM4WMTh8gRUejqXvcBi2w=="],
 
     "@playwright/test": ["@playwright/test@1.65.2", "", { "dependencies": { "playwright": "1.65.2" }, "bin": { "playwright": "cli.js" } }, "sha512-YCNiTHPXCL7V3SOXfjAW27WcmwhqtInvsSbz8by1nRKZ7n6/GGgZfXtEx2ALLs+yUpiMptPFCT9V4HskTVw8Tg=="],
 
