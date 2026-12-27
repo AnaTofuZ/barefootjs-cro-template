@@ -18,4 +18,15 @@ This is not yet equivalent to the official Mojo/ERB adapters. Imperative loop pr
 
 To run the pinned upstream comparison locally, install dependencies in a checkout of BarefootJS at `f922d2fafb13b5632fbcea923d0992d9467ed316`, build `@barefootjs/client`, build this repository's Docker image, then run `bun scripts/compare-upstream.ts PATH_TO_BAREFOOTJS FIXTURE_ID...`.
 
+CI measures the cognitive complexity of `lib/` (Raku) and `src/` (TypeScript) with [cccc](https://github.com/moznion/cccc), using the same rule as BarefootJS. `cccc-baseline.json` records every function above 25, and the check fails when one of them gets more complex, when a new function goes above 25, or when the baseline is out of date.
+
+```sh
+# Raku support in cccc is opt-in, so build it with that feature (Rust 1.100 or newer)
+cargo install --git https://github.com/moznion/cccc --rev 3c12f4f86234a63e4d8ebdd3f36dc2bdfe5fb662 --locked --features raku cccc-cli
+
+bun run complexity           # the 20 most complex functions
+bun run complexity:check     # the check CI runs
+bun run complexity:baseline  # update the baseline after lowering a function
+```
+
 See the [BarefootJS custom adapter guide](https://github.com/piconic-ai/barefootjs/blob/main/docs/core/adapters/custom-adapter.md) and [Cro template syntax](https://cro.raku.org/docs/reference/cro-webapp-template-syntax).

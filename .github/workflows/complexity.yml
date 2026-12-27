@@ -1,0 +1,29 @@
+name: Code complexity
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  complexity:
+    runs-on: ubuntu-latest
+    env:
+      # The released cccc binaries do not include Raku, which is still opt-in.
+      CCCC_REV: 3c12f4f86234a63e4d8ebdd3f36dc2bdfe5fb662
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: cccc
+        with:
+          path: ~/.cargo/bin/cccc
+          key: cccc-raku-${{ runner.os }}-${{ env.CCCC_REV }}
+      - if: steps.cccc.outputs.cache-hit != 'true'
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable install --git https://github.com/moznion/cccc --rev "$CCCC_REV" --locked --features raku cccc-cli
+      - uses: oven-sh/setup-bun@v2
+      - run: bun run complexity:check
