@@ -143,8 +143,9 @@ export class CroTemplateAdapter extends BaseAdapter {
       }
       const ast: ParsedExpr = {
         kind: 'index-access',
-        object: { kind: 'object-literal', raw: '', properties: Object.entries(part.cases).map(([key, value]) => ({ kind: 'prop', key, shorthand: false, value: { kind: 'literal', value, literalType: 'string' } })) },
+        object: { kind: 'object-literal', properties: Object.entries(part.cases).map(([key, value]) => ({ kind: 'prop', key, shorthand: false, value: { kind: 'literal', value, literalType: 'string' } })) },
         index: parseExpression(part.key),
+        optional: false,
       }
       return `<&HTML-AND-JAVASCRIPT(${this.registerAst(ast).replace('.bf.eval(', '.bf.attr(')})>`
     }).join('')

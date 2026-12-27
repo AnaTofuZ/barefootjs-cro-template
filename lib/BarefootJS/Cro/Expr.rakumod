@@ -213,6 +213,7 @@ method sortValues($items, $comparator, %scope = {}) {
 
 method invokeArrow($arrow, @args, %scope = {}) {
     die 'Expected an arrow expression' unless $arrow<kind> eq 'arrow';
+    die 'Unsupported default, rest, async or generator callback' if $arrow<defaults> || $arrow<rest> || $arrow<callKind>;
     my %callScope = %scope;
     for $arrow<params>.list.kv -> $index, $name { %callScope{$name} = @args[$index] }
     self.evaluate($arrow<body>, %callScope);
@@ -409,6 +410,15 @@ method rawText(Str $id, *@rows) {
     @output.join;
 }
 
+method indexAccess($node, %scope) {
+    my $object = self.evaluate($node<object>, %scope);
+    return Nil if $node<optional> && !$object.defined;
+    my $index = self.evaluate($node<index>, %scope);
+    return $object{$index} if $object ~~ Associative;
+    return $object[$index.Int] if $object ~~ Positional;
+    die 'Unsupported index access';
+}
+
 method evaluate($node, %scope = {}) {
     given $node<kind> {
         when 'literal' { return $node<value> }
@@ -427,13 +437,7 @@ method evaluate($node, %scope = {}) {
             return $object[$key.Int] if $object ~~ Positional && $key ~~ /^\d+$/;
             die "Unsupported member $key";
         }
-        when 'index-access' {
-            my $object = self.evaluate($node<object>, %scope);
-            my $index = self.evaluate($node<index>, %scope);
-            return $object{$index} if $object ~~ Associative;
-            return $object[$index.Int] if $object ~~ Positional;
-            die 'Unsupported index access';
-        }
+        when 'index-access' { return self.indexAccess($node, %scope) }
         when 'array-literal' { return $node<elements>.map({ self.evaluate($_, %scope) }).Array }
         when 'object-literal' {
             my $value = LiteralObject.new;

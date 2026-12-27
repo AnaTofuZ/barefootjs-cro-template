@@ -216,4 +216,16 @@ my $sample = sample-render();
 is-deeply sample-render(), $sample, 'independent processes render identical bytes';
 like $sample.decode, / 'bf-s="Counter_qn5phd"' /, 'null harness pin mints the document root';
 like $sample.decode, / 'id="probe" lang="en" title="ok"' /, 'unordered spread keys have stable output order';
+
+my &ident = -> $name { %( kind => 'identifier', :$name ) };
+my $absent = BarefootJS::Cro::Expr.new(data => { items => ['a', 'b'], n => 1 });
+my &item-at = -> $name, $optional { %( kind => 'index-access', object => ident($name), index => ident('n'), :$optional ) };
+is $absent.evaluate(item-at('items', True)), 'b', 'optional indexed access reads a present array';
+nok $absent.evaluate(item-at('missing', True)).defined, 'optional indexed access of a missing value is undefined';
+dies-ok { $absent.evaluate(item-at('missing', False)) }, 'plain indexed access of a missing value fails';
+for { defaults => [{ kind => 'literal', value => 1 },] }, { rest => True }, { callKind => 'async' } -> %extra {
+    my %arrow = kind => 'arrow', params => ['x'], body => ident('x'), |%extra;
+    throws-like { $absent.invokeArrow(%arrow, ['a']) }, Exception, message => /'Unsupported default, rest, async or generator'/,
+        "a callback with {%extra.keys} fails instead of rendering a wrong value";
+}
 done-testing;
