@@ -21,8 +21,8 @@ To run the pinned upstream comparison locally, install dependencies in a checkou
 CI measures the cognitive complexity of `lib/` (Raku) and `src/` (TypeScript) with [cccc](https://github.com/moznion/cccc), using the same rule as BarefootJS. `cccc-baseline.json` records every function above 25, and the check fails when one of them gets more complex, when a new function goes above 25, or when the baseline is out of date.
 
 ```sh
-# Raku support in cccc is opt-in, so build it with that feature (Rust 1.100 or newer)
-cargo install --git https://github.com/moznion/cccc --rev 3c12f4f86234a63e4d8ebdd3f36dc2bdfe5fb662 --locked --features raku cccc-cli
+# Raku support in cccc is opt-in, so build it with that feature (Rust 1.101 or newer)
+cargo install --git https://github.com/moznion/cccc --tag v1.11.0 --locked --features raku cccc-cli
 
 bun run complexity           # the 20 most complex functions
 bun run complexity:check     # the check CI runs
