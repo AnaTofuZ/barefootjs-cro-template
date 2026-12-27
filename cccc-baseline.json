@@ -1,0 +1,37 @@
+{
+  "$comment": "Cognitive complexity of every function above the threshold, as measured by cccc (cccc.toml). Checked by `bun run complexity:check`; regenerate with `bun run complexity:baseline` after a refactoring lowers a function. Never edit by hand.",
+  "cccc": "1.11.0",
+  "threshold": 25,
+  "files": {
+    "lib/BarefootJS/Cro.rakumod": {
+      "render-barefoot": [
+        54
+      ]
+    },
+    "lib/BarefootJS/Cro/Expr.rakumod": {
+      "attrs": [
+        59
+      ],
+      "child": [
+        41
+      ],
+      "evaluate": [
+        324
+      ],
+      "preambleRows": [
+        59
+      ],
+      "rawText": [
+        33
+      ]
+    },
+    "src/adapter.ts": {
+      "renderElement": [
+        30
+      ],
+      "renderLoop": [
+        31
+      ]
+    }
+  }
+}

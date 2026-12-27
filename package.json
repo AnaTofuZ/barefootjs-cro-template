@@ -6,7 +6,10 @@
   "scripts": {
     "build:example": "bun examples/build.ts",
     "test": "bun test test/adapter.test.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "complexity": "cccc lib src --format table --top-cognitive 20",
+    "complexity:check": "bun scripts/ci/complexity-ratchet.ts",
+    "complexity:baseline": "bun scripts/ci/complexity-ratchet.ts --update"
   },
   "dependencies": {
     "@barefootjs/client": "0.41.4",
